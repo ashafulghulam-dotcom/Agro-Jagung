@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +36,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.MarketPricePoint
@@ -41,8 +47,10 @@ import com.example.ui.theme.MonoKpiSmall
 import com.example.ui.theme.ProfitEmerald
 import com.example.util.formatRupiah
 import com.example.util.formatRupiahCompact
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 @Composable
 fun CommodityPriceTrendChart(
@@ -77,7 +85,7 @@ fun CommodityPriceTrendChart(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             if (points.isEmpty()) {
                 Box(
@@ -96,13 +104,62 @@ fun CommodityPriceTrendChart(
                     )
                 }
             } else {
-                val recent = points.takeLast(8)
+                val recent = remember(points) { points.takeLast(8) }
+                var selectedIdx by remember(recent) { mutableIntStateOf(recent.lastIndex) }
+                val safeIdx = selectedIdx.coerceIn(0, recent.lastIndex)
+                val selectedPoint = recent[safeIdx]
+                val prevPoint = if (safeIdx > 0) recent[safeIdx - 1] else null
+                val dailyDelta = if (prevPoint != null) {
+                    selectedPoint.dryKernelPrice - prevPoint.dryKernelPrice
+                } else null
+
                 val allValues = recent.flatMap { listOf(it.dryKernelPrice, it.wetKernelPrice) }
                 val rawMin = allValues.minOrNull() ?: 0L
                 val rawMax = allValues.maxOrNull() ?: 1000L
                 val minVal = max(0L, rawMin - 300L)
                 val maxVal = max(minVal + 500L, rawMax + 300L)
                 val range = (maxVal - minVal).toFloat().coerceAtLeast(1f)
+
+                // Interactive Tooltip Bar
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${selectedPoint.dateLabel} • ${selectedPoint.marketSource}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Kering ${formatRupiah(selectedPoint.dryKernelPrice)} • Basah ${formatRupiah(selectedPoint.wetKernelPrice)}",
+                                style = MonoKpiSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (dailyDelta != null) {
+                            val deltaColor = if (dailyDelta >= 0) ProfitEmerald else ExpenseTerracotta
+                            val sign = if (dailyDelta > 0) "+" else if (dailyDelta < 0) "-" else ""
+                            AgroStatusChip(
+                                label = "$sign${formatRupiah(abs(dailyDelta))}",
+                                containerColor = deltaColor.copy(alpha = 0.14f),
+                                contentColor = deltaColor
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -114,18 +171,32 @@ fun CommodityPriceTrendChart(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Terendah: ${formatRupiah(rawMin)}/kg",
-                        style = MonoKpiSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Ketuk titik grafik untuk detail",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
 
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(180.dp)
+                        .pointerInput(recent) {
+                            detectTapGestures { offset ->
+                                if (recent.size <= 1) {
+                                    selectedIdx = 0
+                                } else {
+                                    val padH = 14.dp.toPx()
+                                    val chartW = (size.width - padH * 2f).coerceAtLeast(1f)
+                                    val normalizedX = ((offset.x - padH) / chartW).coerceIn(0f, 1f)
+                                    selectedIdx = (normalizedX * (recent.size - 1))
+                                        .roundToInt()
+                                        .coerceIn(0, recent.lastIndex)
+                                }
+                            }
+                        }
                 ) {
                     val padH = 14.dp.toPx()
                     val padTop = 12.dp.toPx()
@@ -156,6 +227,16 @@ fun CommodityPriceTrendChart(
                         return padTop + chartH * (1f - normalized)
                     }
 
+                    // Active vertical guide line for selected point
+                    val activeX = xFor(safeIdx)
+                    drawLine(
+                        color = dryColor.copy(alpha = 0.55f),
+                        start = Offset(activeX, padTop),
+                        end = Offset(activeX, padTop + chartH),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    )
+
                     // Area gradient under dry kernel line
                     if (recent.size >= 2) {
                         val fillPath = Path().apply {
@@ -180,7 +261,7 @@ fun CommodityPriceTrendChart(
                         )
                     }
 
-                    // Draw Wet Kernel Line
+                    // Wet Kernel Line
                     if (recent.size >= 2) {
                         val wetPath = Path().apply {
                             moveTo(xFor(0), yFor(recent[0].wetKernelPrice))
@@ -199,7 +280,7 @@ fun CommodityPriceTrendChart(
                         )
                     }
 
-                    // Draw Dry Kernel Line
+                    // Dry Kernel Line
                     if (recent.size >= 2) {
                         val dryPath = Path().apply {
                             moveTo(xFor(0), yFor(recent[0].dryKernelPrice))
@@ -218,17 +299,22 @@ fun CommodityPriceTrendChart(
                         )
                     }
 
-                    // Data point nodes
+                    // Data point nodes with active selection halo
                     recent.forEachIndexed { idx, pt ->
                         val x = xFor(idx)
                         val yDry = yFor(pt.dryKernelPrice)
                         val yWet = yFor(pt.wetKernelPrice)
+                        val isSelected = idx == safeIdx
+
+                        if (isSelected) {
+                            drawCircle(color = dryColor.copy(alpha = 0.22f), radius = 11.dp.toPx(), center = Offset(x, yDry))
+                        }
 
                         drawCircle(color = surfaceBg, radius = 5.dp.toPx(), center = Offset(x, yWet))
-                        drawCircle(color = wetColor, radius = 3.5.dp.toPx(), center = Offset(x, yWet))
+                        drawCircle(color = wetColor, radius = if (isSelected) 4.5.dp.toPx() else 3.5.dp.toPx(), center = Offset(x, yWet))
 
-                        drawCircle(color = surfaceBg, radius = 6.dp.toPx(), center = Offset(x, yDry))
-                        drawCircle(color = dryColor, radius = 4.2.dp.toPx(), center = Offset(x, yDry))
+                        drawCircle(color = surfaceBg, radius = if (isSelected) 7.dp.toPx() else 6.dp.toPx(), center = Offset(x, yDry))
+                        drawCircle(color = dryColor, radius = if (isSelected) 5.2.dp.toPx() else 4.2.dp.toPx(), center = Offset(x, yDry))
                     }
                 }
 
@@ -237,11 +323,11 @@ fun CommodityPriceTrendChart(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    recent.forEach { pt ->
+                    recent.forEachIndexed { idx, pt ->
                         Text(
                             text = pt.dateLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (idx == safeIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Clip
                         )

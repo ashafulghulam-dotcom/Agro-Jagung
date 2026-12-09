@@ -19,6 +19,9 @@ import com.example.data.model.IndonesianCornRegions
 import com.example.data.model.InventoryCategory
 import com.example.data.model.InventoryItem
 import com.example.data.model.MarketPricePoint
+import com.example.data.model.PlantingCalendarEngine
+import com.example.data.model.PlotProfitability
+import com.example.data.model.PlotProfitabilityEngine
 import com.example.data.model.QualityGrade
 import com.example.data.model.SmartAlertRecord
 import com.example.data.model.TransactionCategory
@@ -27,13 +30,19 @@ import com.example.data.model.WeatherSnapshot
 import com.example.data.remote.FarmRepository
 import com.example.data.remote.SyncedCollection
 import com.example.data.remote.WeatherRepository
+import com.example.util.AppPreferences
 import com.example.util.NetworkMonitor
+import com.example.util.ReminderDigest
 import com.example.util.currentMonthKey
+import com.example.util.formatDecimal
 import com.example.util.formatRupiah
+import com.example.util.formatShortDayMonth
+import com.example.util.monthKeyFromMillis
 import com.example.util.shiftMonthKey
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,9 +50,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.math.roundToLong
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -77,12 +89,16 @@ data class WeatherUiState(
     val errorMessage: String? = null
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AgroJagungViewModel(
     private val repository: FarmRepository,
     private val weatherRepository: WeatherRepository,
+    private val appPreferences: AppPreferences,
     networkMonitor: NetworkMonitor,
     private val currentUserId: String
 ) : ViewModel() {
+
+    private val streamRetryTick = MutableStateFlow(0)
 
     val isOnline: StateFlow<Boolean> = networkMonitor.observeIsOnline()
         .stateIn(
@@ -92,37 +108,37 @@ class AgroJagungViewModel(
         )
 
     val plotsState: StateFlow<UiState<SyncedCollection<CornPlot>>> =
-        repository.observePlots(currentUserId).toSafeUiState("plots") { list ->
+        observeWithRetry("plots", { repository.observePlots(currentUserId) }) { list ->
             list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
         }
 
     val harvestsState: StateFlow<UiState<SyncedCollection<HarvestRecord>>> =
-        repository.observeHarvests(currentUserId).toSafeUiState("harvests") { list ->
+        observeWithRetry("harvests", { repository.observeHarvests(currentUserId) }) { list ->
             list.sortedByDescending { it.harvestDateMillis }
         }
 
     val collectorsState: StateFlow<UiState<SyncedCollection<CollectorPartner>>> =
-        repository.observeCollectors(currentUserId).toSafeUiState("collectors") { list ->
+        observeWithRetry("collectors", { repository.observeCollectors(currentUserId) }) { list ->
             list.sortedByDescending { it.offeredPricePerKg }
         }
 
     val marketPricesState: StateFlow<UiState<SyncedCollection<MarketPricePoint>>> =
-        repository.observeMarketPrices(currentUserId).toSafeUiState("market_prices") { list ->
+        observeWithRetry("market_prices", { repository.observeMarketPrices(currentUserId) }) { list ->
             list.sortedBy { it.recordedAtMillis }
         }
 
     val transactionsState: StateFlow<UiState<SyncedCollection<FinanceTransaction>>> =
-        repository.observeTransactions(currentUserId).toSafeUiState("transactions") { list ->
+        observeWithRetry("transactions", { repository.observeTransactions(currentUserId) }) { list ->
             list.sortedByDescending { it.transactionDateMillis }
         }
 
     val inventoryState: StateFlow<UiState<SyncedCollection<InventoryItem>>> =
-        repository.observeInventory(currentUserId).toSafeUiState("inventory") { list ->
+        observeWithRetry("inventory", { repository.observeInventory(currentUserId) }) { list ->
             list.sortedBy { it.quantity - it.minStockThreshold }
         }
 
     val alertsState: StateFlow<UiState<SyncedCollection<SmartAlertRecord>>> =
-        repository.observeAlerts(currentUserId).toSafeUiState("alerts") { list ->
+        observeWithRetry("alerts", { repository.observeAlerts(currentUserId) }) { list ->
             list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
         }
 
@@ -171,6 +187,21 @@ class AgroJagungViewModel(
         initialValue = MonthlySummary(currentMonthKey(), 0L, 0L, 0L, emptyMap(), emptyList())
     )
 
+    val plotProfitability: StateFlow<List<PlotProfitability>> = combine(
+        plotsState,
+        harvestsState,
+        transactionsState
+    ) { plotSt, harvestSt, txSt ->
+        val plots = (plotSt as? UiState.Success)?.data?.items.orEmpty()
+        val harvests = (harvestSt as? UiState.Success)?.data?.items.orEmpty()
+        val tx = (txSt as? UiState.Success)?.data?.items.orEmpty()
+        PlotProfitabilityEngine.analyze(plots, harvests, tx)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = emptyList()
+    )
+
     private val _weatherState = MutableStateFlow(WeatherUiState(isLoading = true))
     val weatherState: StateFlow<WeatherUiState> = _weatherState.asStateFlow()
 
@@ -189,8 +220,6 @@ class AgroJagungViewModel(
         initialValue = emptyList()
     )
 
-    // Combine automatic real-time alerts (low fertilizer stock, rain hazards, ready-to-harvest plots, price trends)
-    // with saved Firestore reminders
     val smartAlertsFeed: StateFlow<List<DerivedSmartAlert>> = combine(
         inventoryState,
         plotsState,
@@ -201,12 +230,13 @@ class AgroJagungViewModel(
         val autoAlerts = mutableListOf<DerivedSmartAlert>()
 
         val invItems = (invState as? UiState.Success)?.data?.items.orEmpty()
-        invItems.filter { it.quantity <= it.minStockThreshold }.forEach { item ->
+        val lowStockItems = invItems.filter { it.quantity <= it.minStockThreshold }
+        lowStockItems.forEach { item ->
             autoAlerts.add(
                 DerivedSmartAlert(
                     id = "auto_stock_${item.id}",
                     title = "Stok ${item.name} Menipis",
-                    message = "Sisa ${item.quantity} ${item.unit} (batas minimum ${item.minStockThreshold} ${item.unit}). Segera rencanakan pembelian ulang.",
+                    message = "Sisa ${formatDecimal(item.quantity, 1)} ${item.unit} (batas min ${formatDecimal(item.minStockThreshold, 1)} ${item.unit}). Segera rencanakan pembelian ulang.",
                     category = AlertCategory.PUPUK,
                     priority = AlertPriority.TINGGI,
                     isAutomatic = true
@@ -215,7 +245,8 @@ class AgroJagungViewModel(
         }
 
         val plots = (plotState as? UiState.Success)?.data?.items.orEmpty()
-        plots.filter { it.growthStage == GrowthStage.SIAP_PANEN.name }.forEach { plot ->
+        val readyPlots = plots.filter { it.growthStage == GrowthStage.SIAP_PANEN.name }
+        readyPlots.forEach { plot ->
             autoAlerts.add(
                 DerivedSmartAlert(
                     id = "auto_harvest_${plot.id}",
@@ -223,6 +254,20 @@ class AgroJagungViewModel(
                     message = "Varietas ${plot.variety} (${plot.daysAfterPlanting} HST). Koordinasikan jadwal pengepul & lantai jemur.",
                     category = AlertCategory.PANEN,
                     priority = AlertPriority.TINGGI,
+                    isAutomatic = true
+                )
+            )
+        }
+
+        val dueTasksCount = PlantingCalendarEngine.countActionableTasks(plots)
+        if (dueTasksCount > 0) {
+            autoAlerts.add(
+                DerivedSmartAlert(
+                    id = "auto_planting_calendar",
+                    title = "$dueTasksCount Jadwal Kalender Tanam Aktif",
+                    message = "Ada tahapan budidaya (pupuk dasar/susulan/pantau hama) yang jatuh tempo pada blok lahan Anda. Buka Kalender Tanam untuk menandai selesai.",
+                    category = AlertCategory.PUPUK,
+                    priority = AlertPriority.SEDANG,
                     isAutomatic = true
                 )
             )
@@ -240,7 +285,7 @@ class AgroJagungViewModel(
                     autoAlerts.add(
                         DerivedSmartAlert(
                             id = "auto_price_trend",
-                            title = "Harga Pipilan Kering $direction ${String.format("%.1f", kotlin.math.abs(pct))}%",
+                            title = "Harga Pipilan Kering $direction ${formatDecimal(kotlin.math.abs(pct), 1)}%",
                             message = "Harga terbaru ${formatRupiah(latest)}/kg dari sebelumnya ${formatRupiah(prev)}/kg (${prices.last().marketSource}).",
                             category = AlertCategory.HARGA,
                             priority = if (delta > 0) AlertPriority.SEDANG else AlertPriority.TINGGI,
@@ -252,19 +297,17 @@ class AgroJagungViewModel(
         }
 
         val snap = weather.snapshot
-        if (snap != null) {
-            if (snap.precipitationMm >= 5.0 || snap.windSpeedKmh >= 18.0) {
-                autoAlerts.add(
-                    DerivedSmartAlert(
-                        id = "auto_weather_alert",
-                        title = "Peringatan Cuaca ${snap.regionName}: ${snap.conditionLabel}",
-                        message = "Hujan ${String.format("%.1f", snap.precipitationMm)} mm • Angin ${String.format("%.1f", snap.windSpeedKmh)} km/j. Tunda penyemprotan & cek drainase lahan.",
-                        category = AlertCategory.CUACA,
-                        priority = AlertPriority.TINGGI,
-                        isAutomatic = true
-                    )
+        if (snap != null && (snap.precipitationMm >= 5.0 || snap.windSpeedKmh >= 18.0)) {
+            autoAlerts.add(
+                DerivedSmartAlert(
+                    id = "auto_weather_alert",
+                    title = "Peringatan Cuaca ${snap.regionName}: ${snap.conditionLabel}",
+                    message = "Hujan ${formatDecimal(snap.precipitationMm, 1)} mm • Angin ${formatDecimal(snap.windSpeedKmh, 1)} km/j. Tunda penyemprotan & cek drainase lahan.",
+                    category = AlertCategory.CUACA,
+                    priority = AlertPriority.TINGGI,
+                    isAutomatic = true
                 )
-            }
+            )
         }
 
         val userAlerts = (savedAlertsState as? UiState.Success)?.data?.items.orEmpty().map { rec ->
@@ -279,7 +322,19 @@ class AgroJagungViewModel(
             )
         }
 
-        autoAlerts + userAlerts
+        val combined = autoAlerts + userAlerts
+        // Persist lightweight summary for periodic WorkManager background checks
+        viewModelScope.launch {
+            appPreferences.saveReminderDigest(
+                ReminderDigest(
+                    lowStockCount = lowStockItems.size,
+                    readyHarvestCount = readyPlots.size,
+                    dueTaskCount = dueTasksCount,
+                    topAlertHeadline = combined.firstOrNull { !it.acknowledged }?.title.orEmpty()
+                )
+            )
+        }
+        combined
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
@@ -291,6 +346,11 @@ class AgroJagungViewModel(
 
     init {
         loadInitialWeather()
+    }
+
+    fun retryDataStreams() {
+        streamRetryTick.value += 1
+        _snackbarMessage.value = "Menghubungkan ulang sinkronisasi data..."
     }
 
     fun clearSnackbar() {
@@ -357,7 +417,7 @@ class AgroJagungViewModel(
         viewModelScope.launch {
             _weatherState.value = _weatherState.value.copy(isLoading = true, errorMessage = null)
             val result = weatherRepository.fetchWeather(
-                regionName = "Lokasi Lahan GPS (${String.format("%.2f", latitude)}, ${String.format("%.2f", longitude)})",
+                regionName = "Lokasi Lahan GPS (${formatDecimal(latitude, 2)}, ${formatDecimal(longitude, 2)})",
                 latitude = latitude,
                 longitude = longitude
             )
@@ -380,7 +440,7 @@ class AgroJagungViewModel(
         }
     }
 
-    // --- MUTATIONS ---
+    // --- MUTATIONS: PLOTS ---
 
     fun addPlot(
         name: String,
@@ -401,10 +461,44 @@ class AgroJagungViewModel(
         }
     }
 
+    fun updatePlotDetails(
+        plotId: String,
+        name: String,
+        variety: String,
+        areaHectares: Double,
+        growthStage: GrowthStage,
+        daysAfterPlanting: Long,
+        estimatedYieldKg: Double,
+        locationName: String,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            val res = repository.updatePlotDetails(
+                currentUserId, plotId, name, variety, areaHectares, growthStage,
+                daysAfterPlanting, estimatedYieldKg, locationName, notes
+            )
+            notifyMutationResult(res, "Detail lahan $name diperbarui.")
+        }
+    }
+
     fun advancePlotStage(plot: CornPlot, nextStage: GrowthStage, newHst: Long) {
         viewModelScope.launch {
             val res = repository.updatePlotStage(currentUserId, plot.id, nextStage, newHst)
             notifyMutationResult(res, "Fase ${plot.name} diperbarui ke ${nextStage.label}.")
+        }
+    }
+
+    fun togglePlotMilestone(plot: CornPlot, milestoneKey: String) {
+        viewModelScope.launch {
+            val updated = if (milestoneKey in plot.completedTasks) {
+                plot.completedTasks.filterNot { it == milestoneKey }
+            } else {
+                plot.completedTasks + milestoneKey
+            }
+            val res = repository.updatePlotCompletedTasks(currentUserId, plot.id, updated)
+            if (res.isFailure) {
+                _snackbarMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Gagal memperbarui checklist."
+            }
         }
     }
 
@@ -415,6 +509,8 @@ class AgroJagungViewModel(
         }
     }
 
+    // --- MUTATIONS: HARVESTS ---
+
     fun addHarvest(
         plotName: String,
         variety: String,
@@ -424,29 +520,69 @@ class AgroJagungViewModel(
         pricePerKg: Long,
         buyerName: String,
         status: HarvestStatus,
+        harvestDateMillis: Long,
         notes: String,
         autoRecordIncome: Boolean
     ) {
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
+            val dateMs = if (harvestDateMillis > 0L) harvestDateMillis else System.currentTimeMillis()
             val res = repository.addHarvest(
                 currentUserId, plotName, variety, weightKg, moisturePercent,
-                qualityGrade, pricePerKg, buyerName, status, now, notes
+                qualityGrade, pricePerKg, buyerName, status, dateMs, notes
             )
             if (res.isSuccess && autoRecordIncome && status == HarvestStatus.TERJUAL && pricePerKg > 0L) {
-                val revenue = (weightKg * pricePerKg).toLong().coerceAtLeast(1L)
+                val revenue = (weightKg * pricePerKg).roundToLong().coerceAtLeast(1L)
                 repository.addTransaction(
                     userId = currentUserId,
                     title = "Penjualan Panen $plotName ($variety)",
                     type = TransactionType.PEMASUKAN,
                     category = TransactionCategory.PENJUALAN_PANEN,
                     amount = revenue,
-                    monthKey = currentMonthKey(),
-                    transactionDateMillis = now,
-                    notes = "Otomatis dari catatan panen • Pembeli: ${buyerName.ifBlank { "-" }}"
+                    monthKey = monthKeyFromMillis(dateMs),
+                    transactionDateMillis = dateMs,
+                    notes = "Otomatis dari catatan panen • Pembeli: ${buyerName.ifBlank { "-" }}",
+                    plotName = plotName
                 )
             }
             notifyMutationResult(res, "Catatan panen $plotName tersimpan.")
+        }
+    }
+
+    fun updateHarvestDetails(
+        harvest: HarvestRecord,
+        plotName: String,
+        variety: String,
+        weightKg: Double,
+        moisturePercent: Double,
+        qualityGrade: QualityGrade,
+        pricePerKg: Long,
+        buyerName: String,
+        status: HarvestStatus,
+        harvestDateMillis: Long,
+        notes: String,
+        recordIncomeIfSold: Boolean
+    ) {
+        viewModelScope.launch {
+            val dateMs = if (harvestDateMillis > 0L) harvestDateMillis else harvest.harvestDateMillis
+            val res = repository.updateHarvestDetails(
+                currentUserId, harvest, plotName, variety, weightKg, moisturePercent,
+                qualityGrade, pricePerKg, buyerName, status, dateMs, notes
+            )
+            if (res.isSuccess && recordIncomeIfSold && status == HarvestStatus.TERJUAL && pricePerKg > 0L) {
+                val revenue = (weightKg * pricePerKg).roundToLong().coerceAtLeast(1L)
+                repository.addTransaction(
+                    userId = currentUserId,
+                    title = "Penjualan Panen $plotName ($variety)",
+                    type = TransactionType.PEMASUKAN,
+                    category = TransactionCategory.PENJUALAN_PANEN,
+                    amount = revenue,
+                    monthKey = monthKeyFromMillis(dateMs),
+                    transactionDateMillis = dateMs,
+                    notes = "Pembeli: ${buyerName.ifBlank { "-" }} • ${formatDecimal(weightKg, 1)} kg @ ${formatRupiah(pricePerKg)}",
+                    plotName = plotName
+                )
+            }
+            notifyMutationResult(res, "Catatan panen $plotName diperbarui.")
         }
     }
 
@@ -462,16 +598,18 @@ class AgroJagungViewModel(
                 currentUserId, harvest, newStatus, buyerName, pricePerKg
             )
             if (res.isSuccess && recordIncomeIfSold && newStatus == HarvestStatus.TERJUAL && pricePerKg > 0L) {
-                val revenue = (harvest.weightKg * pricePerKg).toLong().coerceAtLeast(1L)
+                val revenue = (harvest.weightKg * pricePerKg).roundToLong().coerceAtLeast(1L)
+                val now = System.currentTimeMillis()
                 repository.addTransaction(
                     userId = currentUserId,
                     title = "Penjualan Panen ${harvest.plotName}",
                     type = TransactionType.PEMASUKAN,
                     category = TransactionCategory.PENJUALAN_PANEN,
                     amount = revenue,
-                    monthKey = currentMonthKey(),
-                    transactionDateMillis = System.currentTimeMillis(),
-                    notes = "Pembeli: ${buyerName.ifBlank { "-" }} • ${harvest.weightKg} kg @ ${formatRupiah(pricePerKg)}"
+                    monthKey = monthKeyFromMillis(now),
+                    transactionDateMillis = now,
+                    notes = "Pembeli: ${buyerName.ifBlank { "-" }} • ${harvest.weightKg} kg @ ${formatRupiah(pricePerKg)}",
+                    plotName = harvest.plotName
                 )
             }
             notifyMutationResult(res, "Status panen diperbarui ke ${newStatus.label}.")
@@ -484,6 +622,8 @@ class AgroJagungViewModel(
             notifyMutationResult(res, "Catatan panen dihapus.")
         }
     }
+
+    // --- MUTATIONS: COLLECTORS & MARKET PRICES ---
 
     fun addCollector(
         name: String,
@@ -503,6 +643,26 @@ class AgroJagungViewModel(
         }
     }
 
+    fun updateCollectorDetails(
+        collectorId: String,
+        name: String,
+        marketLocation: String,
+        phone: String,
+        offeredPricePerKg: Long,
+        pickupSchedule: String,
+        minQuotaKg: Long,
+        status: CollectorStatus,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateCollectorDetails(
+                currentUserId, collectorId, name, marketLocation, phone,
+                offeredPricePerKg, pickupSchedule, minQuotaKg, status, notes
+            )
+            notifyMutationResult(res, "Data mitra $name diperbarui.")
+        }
+    }
+
     fun syncCollectorQuote(
         collector: CollectorPartner,
         newPricePerKg: Long,
@@ -518,10 +678,10 @@ class AgroJagungViewModel(
                 val now = System.currentTimeMillis()
                 repository.addMarketPrice(
                     userId = currentUserId,
-                    dateLabel = com.example.util.formatShortDayMonth(now),
+                    dateLabel = formatShortDayMonth(now),
                     recordedAtMillis = now,
                     dryKernelPrice = newPricePerKg,
-                    wetKernelPrice = (newPricePerKg * 0.78).toLong(),
+                    wetKernelPrice = (newPricePerKg * 0.78).roundToLong(),
                     marketSource = collector.name
                 )
             }
@@ -538,13 +698,15 @@ class AgroJagungViewModel(
 
     fun addMarketPrice(
         dateLabel: String,
+        recordedAtMillis: Long,
         dryKernelPrice: Long,
         wetKernelPrice: Long,
         marketSource: String
     ) {
         viewModelScope.launch {
+            val dateMs = if (recordedAtMillis > 0L) recordedAtMillis else System.currentTimeMillis()
             val res = repository.addMarketPrice(
-                currentUserId, dateLabel, System.currentTimeMillis(),
+                currentUserId, dateLabel, dateMs,
                 dryKernelPrice, wetKernelPrice, marketSource
             )
             notifyMutationResult(res, "Tren harga komoditas berhasil dicatat.")
@@ -558,20 +720,46 @@ class AgroJagungViewModel(
         }
     }
 
+    // --- MUTATIONS: FINANCE & INVENTORY ---
+
     fun addTransaction(
         title: String,
         type: TransactionType,
         category: TransactionCategory,
         amount: Long,
-        monthKey: String,
+        transactionDateMillis: Long,
+        plotName: String,
         notes: String
     ) {
         viewModelScope.launch {
+            val dateMs = if (transactionDateMillis > 0L) transactionDateMillis else System.currentTimeMillis()
+            val monthKey = monthKeyFromMillis(dateMs)
             val res = repository.addTransaction(
                 currentUserId, title, type, category, amount, monthKey,
-                System.currentTimeMillis(), notes
+                dateMs, notes, plotName
             )
             notifyMutationResult(res, "Transaksi $title tercatat.")
+        }
+    }
+
+    fun updateTransaction(
+        transactionId: String,
+        title: String,
+        type: TransactionType,
+        category: TransactionCategory,
+        amount: Long,
+        transactionDateMillis: Long,
+        plotName: String,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            val dateMs = if (transactionDateMillis > 0L) transactionDateMillis else System.currentTimeMillis()
+            val monthKey = monthKeyFromMillis(dateMs)
+            val res = repository.updateTransaction(
+                currentUserId, transactionId, title, type, category, amount,
+                monthKey, dateMs, notes, plotName
+            )
+            notifyMutationResult(res, "Transaksi $title diperbarui.")
         }
     }
 
@@ -589,23 +777,95 @@ class AgroJagungViewModel(
         unit: String,
         minStockThreshold: Double,
         unitPrice: Long,
-        notes: String
+        notes: String,
+        recordPurchaseExpense: Boolean,
+        linkedPlotName: String
     ) {
         viewModelScope.launch {
             val res = repository.addInventoryItem(
                 currentUserId, name, category, quantity, unit,
                 minStockThreshold, unitPrice, notes
             )
+            if (res.isSuccess && recordPurchaseExpense && quantity > 0.0 && unitPrice > 0L) {
+                val totalCost = (quantity * unitPrice).roundToLong().coerceAtLeast(1L)
+                val txCategory = when (category) {
+                    InventoryCategory.PUPUK -> TransactionCategory.PUPUK
+                    InventoryCategory.BENIH -> TransactionCategory.BENIH
+                    InventoryCategory.PESTISIDA -> TransactionCategory.PESTISIDA
+                    InventoryCategory.ALAT -> TransactionCategory.LAINNYA
+                }
+                val now = System.currentTimeMillis()
+                repository.addTransaction(
+                    userId = currentUserId,
+                    title = "Pembelian $name (${formatDecimal(quantity, 1)} $unit)",
+                    type = TransactionType.PENGELUARAN,
+                    category = txCategory,
+                    amount = totalCost,
+                    monthKey = monthKeyFromMillis(now),
+                    transactionDateMillis = now,
+                    notes = "Otomatis dari stok gudang • ${formatRupiah(unitPrice)}/$unit",
+                    plotName = linkedPlotName
+                )
+            }
             notifyMutationResult(res, "Inventaris $name berhasil ditambahkan.")
         }
     }
 
-    fun adjustInventory(item: InventoryItem, delta: Double) {
+    fun updateInventoryItem(
+        itemId: String,
+        name: String,
+        category: InventoryCategory,
+        quantity: Double,
+        unit: String,
+        minStockThreshold: Double,
+        unitPrice: Long,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateInventoryItem(
+                currentUserId, itemId, name, category, quantity, unit,
+                minStockThreshold, unitPrice, notes
+            )
+            notifyMutationResult(res, "Detail inventaris $name diperbarui.")
+        }
+    }
+
+    fun adjustInventory(
+        item: InventoryItem,
+        delta: Double,
+        recordRestockExpense: Boolean = false,
+        linkedPlotName: String = ""
+    ) {
         viewModelScope.launch {
             val nextQty = (item.quantity + delta).coerceAtLeast(0.0)
             val res = repository.adjustInventoryQuantity(currentUserId, item.id, nextQty)
+            if (res.isSuccess && recordRestockExpense && delta > 0.0 && item.unitPrice > 0L) {
+                val totalCost = (delta * item.unitPrice).roundToLong().coerceAtLeast(1L)
+                val invCat = InventoryCategory.fromRaw(item.category)
+                val txCategory = when (invCat) {
+                    InventoryCategory.PUPUK -> TransactionCategory.PUPUK
+                    InventoryCategory.BENIH -> TransactionCategory.BENIH
+                    InventoryCategory.PESTISIDA -> TransactionCategory.PESTISIDA
+                    InventoryCategory.ALAT -> TransactionCategory.LAINNYA
+                }
+                val now = System.currentTimeMillis()
+                repository.addTransaction(
+                    userId = currentUserId,
+                    title = "Tambah Stok ${item.name} (+${formatDecimal(delta, 1)} ${item.unit})",
+                    type = TransactionType.PENGELUARAN,
+                    category = txCategory,
+                    amount = totalCost,
+                    monthKey = monthKeyFromMillis(now),
+                    transactionDateMillis = now,
+                    notes = "Mutasi stok masuk • ${formatRupiah(item.unitPrice)}/${item.unit}",
+                    plotName = linkedPlotName
+                )
+            }
             if (res.isFailure) {
                 _snackbarMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Gagal memperbarui stok."
+            } else if (kotlin.math.abs(delta) > 1.0) {
+                val sign = if (delta > 0) "+" else ""
+                _snackbarMessage.value = "Stok ${item.name} diperbarui ($sign${formatDecimal(delta, 1)} ${item.unit})."
             }
         }
     }
@@ -616,6 +876,8 @@ class AgroJagungViewModel(
             notifyMutationResult(res, "Item inventaris dihapus.")
         }
     }
+
+    // --- MUTATIONS: ALERTS ---
 
     fun addSmartAlert(
         title: String,
@@ -654,21 +916,26 @@ class AgroJagungViewModel(
         )
     }
 
-    private fun <T> Flow<SyncedCollection<T>>.toSafeUiState(
+    private fun <T> observeWithRetry(
         label: String,
+        source: () -> Flow<SyncedCollection<T>>,
         sort: (List<T>) -> List<T>
-    ): StateFlow<UiState<SyncedCollection<T>>> = this
-        .map<SyncedCollection<T>, UiState<SyncedCollection<T>>> { synced ->
-            UiState.Success(synced.copy(items = sort(synced.items)))
-        }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing $label", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat data $label"))
+    ): StateFlow<UiState<SyncedCollection<T>>> = streamRetryTick
+        .flatMapLatest {
+            source()
+                .map<SyncedCollection<T>, UiState<SyncedCollection<T>>> { synced ->
+                    UiState.Success(synced.copy(items = sort(synced.items)))
+                }
+                .onStart { emit(UiState.Loading) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing $label", rootError)
+                    emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat data $label"))
+                }
         }
         .stateIn(
             scope = viewModelScope,

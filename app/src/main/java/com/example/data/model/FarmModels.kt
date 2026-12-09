@@ -128,6 +128,7 @@ data class CornPlot(
     val estimatedYieldKg: Double = 0.0,
     val locationName: String = "",
     val notes: String = "",
+    val completedTasks: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -191,6 +192,7 @@ data class FinanceTransaction(
     val amount: Long = 0L,
     val monthKey: String = "",
     val transactionDateMillis: Long = 0L,
+    val plotName: String = "",
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

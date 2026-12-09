@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Agriculture
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Grass
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -52,7 +53,9 @@ import com.example.data.model.HarvestRecord
 import com.example.data.model.InventoryItem
 import com.example.data.model.MarketPricePoint
 import com.example.ui.components.AgroEmptyState
+import com.example.ui.components.AgroErrorBanner
 import com.example.ui.components.AgroKpiCard
+import com.example.ui.components.AgroLoadingState
 import com.example.ui.components.AgroStatusChip
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.CornGoldSecondary
@@ -81,10 +84,15 @@ fun DashboardScreen(
     monthlySummary: MonthlySummary,
     weatherState: WeatherUiState,
     alerts: List<DerivedSmartAlert>,
+    dueCalendarTasksCount: Int,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
     onOpenHarvestTab: () -> Unit,
     onOpenMarketTab: () -> Unit,
     onOpenFinanceTab: () -> Unit,
     onOpenWeatherTab: () -> Unit,
+    onOpenCalendarAndRoi: () -> Unit,
     onOpenAlertsSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -99,6 +107,20 @@ fun DashboardScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (errorMessage != null) {
+            item {
+                AgroErrorBanner(
+                    message = errorMessage,
+                    onRetry = onRetry
+                )
+            }
+        }
+
+        if (isLoading && plots.isEmpty() && harvests.isEmpty() && inventory.isEmpty()) {
+            item {
+                AgroLoadingState(message = "Menyinkronkan ringkasan lahan, panen, & keuangan...")
+            }
+        }
         // Editorial Hero Card
         item {
             Surface(
@@ -349,6 +371,62 @@ fun DashboardScreen(
                             text = "${formatDecimal(snap.temperatureC, 0)}°C",
                             style = MonoKpiMedium,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Kalender Tanam HST & Analisis ROI Quick Card
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenCalendarAndRoi() }
+                    .testTag("dashboard_calendar_roi_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Kalender Tanam HST & ROI Lahan",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (dueCalendarTasksCount > 0) {
+                                "$dueCalendarTasksCount tahapan budidaya aktif/jatuh tempo • Cek HPP/kg & ROI"
+                            } else {
+                                "Jadwal pupuk otomatis 0-105 HST, yield ton/ha, & laba per blok"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (dueCalendarTasksCount > 0) {
+                        AgroStatusChip(
+                            label = "$dueCalendarTasksCount tugas",
+                            containerColor = WarningAmber.copy(alpha = 0.2f),
+                            contentColor = WarningAmber
                         )
                     }
                 }

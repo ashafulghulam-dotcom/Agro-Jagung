@@ -44,6 +44,11 @@ fun currentMonthKey(): String {
     return sdf.format(Date())
 }
 
+fun monthKeyFromMillis(millis: Long): String {
+    val safeMillis = if (millis > 0L) millis else System.currentTimeMillis()
+    return SimpleDateFormat("yyyy-MM", Locale.US).format(Date(safeMillis))
+}
+
 fun shiftMonthKey(monthKey: String, deltaMonths: Int): String {
     val parts = monthKey.split("-")
     val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026

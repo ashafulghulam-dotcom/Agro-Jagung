@@ -44,7 +44,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'name', 'variety', 'areaHectares', 'growthStage',
                'daysAfterPlanting', 'estimatedYieldKg', 'locationName',
-               'notes', 'createdAt', 'updatedAt'
+               'notes', 'completedTasks', 'createdAt', 'updatedAt'
              ]) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.variety is string && data.variety.size() >= 1 && data.variety.size() <= 60 &&
@@ -54,6 +54,7 @@ service cloud.firestore {
              data.estimatedYieldKg is number && data.estimatedYieldKg >= 0 && data.estimatedYieldKg <= 10000000 &&
              data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 80 &&
              data.notes is string && data.notes.size() <= 300 &&
+             (!('completedTasks' in data) || (data.completedTasks is list && data.completedTasks.size() <= 30)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -134,7 +135,7 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'title', 'type', 'category', 'amount',
-               'monthKey', 'transactionDateMillis', 'notes',
+               'monthKey', 'transactionDateMillis', 'plotName', 'notes',
                'createdAt', 'updatedAt'
              ]) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
@@ -143,6 +144,7 @@ service cloud.firestore {
              data.amount is int && data.amount >= 1 && data.amount <= 100000000000 &&
              data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
              data.transactionDateMillis is int && data.transactionDateMillis >= 0 &&
+             (!('plotName' in data) || (data.plotName is string && data.plotName.size() <= 80)) &&
              data.notes is string && data.notes.size() <= 300 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -203,11 +205,13 @@ service cloud.firestore {
                          (
                            // Action: Stage progress update
                            incoming().diff(existing()).affectedKeys().hasOnly(['growthStage', 'daysAfterPlanting', 'updatedAt']) ||
+                           // Action: Planting calendar task checklist update
+                           incoming().diff(existing()).affectedKeys().hasOnly(['completedTasks', 'updatedAt']) ||
                            // Action: Full plot detail update
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'name', 'variety', 'areaHectares', 'growthStage',
                              'daysAfterPlanting', 'estimatedYieldKg', 'locationName',
-                             'notes', 'updatedAt'
+                             'notes', 'completedTasks', 'updatedAt'
                            ])
                          );
         allow delete: if isOwner(userId) && isValidId(plotId);
@@ -232,7 +236,7 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'plotName', 'variety', 'weightKg', 'moisturePercent',
                              'qualityGrade', 'pricePerKg', 'totalRevenue', 'buyerName',
-                             'status', 'notes', 'updatedAt'
+                             'status', 'harvestDateMillis', 'notes', 'updatedAt'
                            ])
                          );
         allow delete: if isOwner(userId) && isValidId(harvestId);
@@ -289,7 +293,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'type', 'category', 'amount',
-                           'monthKey', 'transactionDateMillis', 'notes', 'updatedAt'
+                           'monthKey', 'transactionDateMillis', 'plotName', 'notes', 'updatedAt'
                          ]);
         allow delete: if isOwner(userId) && isValidId(transactionId);
       }

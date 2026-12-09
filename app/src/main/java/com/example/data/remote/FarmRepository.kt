@@ -158,6 +158,7 @@ class FarmRepository(
                 "estimatedYieldKg" to estimatedYieldKg,
                 "locationName" to cleanLocation,
                 "notes" to cleanNotes,
+                "completedTasks" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -188,6 +189,85 @@ class FarmRepository(
                 mapOf(
                     "growthStage" to growthStage.name,
                     "daysAfterPlanting" to daysAfterPlanting,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePlotDetails(
+        userId: String,
+        plotId: String,
+        name: String,
+        variety: String,
+        areaHectares: Double,
+        growthStage: GrowthStage,
+        daysAfterPlanting: Long,
+        estimatedYieldKg: Double,
+        locationName: String,
+        notes: String
+    ): Result<Unit> {
+        var docPath = "users/$userId/plots/$plotId"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanName = name.trim()
+            val cleanVariety = variety.trim()
+            val cleanLocation = locationName.trim()
+            val cleanNotes = notes.trim()
+            require(plotId.isNotBlank()) { "ID lahan tidak valid." }
+            require(cleanName.length in 1..80) { "Nama lahan harus 1-80 karakter." }
+            require(cleanVariety.length in 1..60) { "Varietas harus 1-60 karakter." }
+            require(areaHectares > 0.0 && areaHectares <= 10000.0) { "Luas lahan harus > 0 ha." }
+            require(daysAfterPlanting in 0L..365L) { "HST harus 0-365 hari." }
+            require(estimatedYieldKg in 0.0..10_000_000.0) { "Estimasi hasil tidak valid." }
+            require(cleanLocation.length in 1..80) { "Lokasi lahan wajib diisi." }
+            require(cleanNotes.length <= 300) { "Catatan maksimal 300 karakter." }
+
+            val docRef = db.collection("users").document(uid).collection("plots").document(plotId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "name" to cleanName,
+                    "variety" to cleanVariety,
+                    "areaHectares" to areaHectares,
+                    "growthStage" to growthStage.name,
+                    "daysAfterPlanting" to daysAfterPlanting,
+                    "estimatedYieldKg" to estimatedYieldKg,
+                    "locationName" to cleanLocation,
+                    "notes" to cleanNotes,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePlotCompletedTasks(
+        userId: String,
+        plotId: String,
+        completedTasks: List<String>
+    ): Result<Unit> {
+        var docPath = "users/$userId/plots/$plotId"
+        return try {
+            val uid = requireUserId(userId)
+            require(plotId.isNotBlank()) { "ID lahan tidak valid." }
+            val sanitized = completedTasks.distinct().take(30)
+            val docRef = db.collection("users").document(uid).collection("plots").document(plotId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "completedTasks" to sanitized,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -271,6 +351,67 @@ class FarmRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateHarvestDetails(
+        userId: String,
+        harvest: HarvestRecord,
+        plotName: String,
+        variety: String,
+        weightKg: Double,
+        moisturePercent: Double,
+        qualityGrade: QualityGrade,
+        pricePerKg: Long,
+        buyerName: String,
+        status: HarvestStatus,
+        harvestDateMillis: Long,
+        notes: String
+    ): Result<Unit> {
+        var docPath = "users/$userId/harvests/${harvest.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(harvest.id.isNotBlank()) { "ID panen tidak valid." }
+            require(harvest.status != HarvestStatus.TERJUAL.name) {
+                "Panen berstatus Terjual sudah terkunci dan tidak dapat diubah."
+            }
+            val cleanPlot = plotName.trim()
+            val cleanVariety = variety.trim()
+            val cleanBuyer = buyerName.trim()
+            val cleanNotes = notes.trim()
+            require(cleanPlot.length in 1..80) { "Nama lahan panen wajib diisi." }
+            require(cleanVariety.length in 1..60) { "Varietas wajib diisi." }
+            require(weightKg > 0.0 && weightKg <= 10_000_000.0) { "Bobot panen harus > 0 kg." }
+            require(moisturePercent in 5.0..45.0) { "Kadar air harus antara 5% - 45%." }
+            require(pricePerKg in 0L..1_000_000L) { "Harga per kg tidak valid." }
+            require(cleanBuyer.length <= 80) { "Nama pengepul maksimal 80 karakter." }
+            require(cleanNotes.length <= 300) { "Catatan maksimal 300 karakter." }
+            val totalRevenue = (weightKg * pricePerKg).roundToLong().coerceIn(0L, 100_000_000_000L)
+
+            val docRef = db.collection("users").document(uid).collection("harvests").document(harvest.id)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "plotName" to cleanPlot,
+                    "variety" to cleanVariety,
+                    "weightKg" to weightKg,
+                    "moisturePercent" to moisturePercent,
+                    "qualityGrade" to qualityGrade.name,
+                    "pricePerKg" to pricePerKg,
+                    "totalRevenue" to totalRevenue,
+                    "buyerName" to cleanBuyer,
+                    "status" to status.name,
+                    "harvestDateMillis" to harvestDateMillis.coerceAtLeast(0L),
+                    "notes" to cleanNotes,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -381,6 +522,60 @@ class FarmRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCollectorDetails(
+        userId: String,
+        collectorId: String,
+        name: String,
+        marketLocation: String,
+        phone: String,
+        offeredPricePerKg: Long,
+        pickupSchedule: String,
+        minQuotaKg: Long,
+        status: CollectorStatus,
+        notes: String
+    ): Result<Unit> {
+        var docPath = "users/$userId/collectors/$collectorId"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanName = name.trim()
+            val cleanLocation = marketLocation.trim()
+            val cleanPhone = phone.trim()
+            val cleanSchedule = pickupSchedule.trim()
+            val cleanNotes = notes.trim()
+            require(collectorId.isNotBlank()) { "ID pengepul tidak valid." }
+            require(cleanName.length in 1..80) { "Nama pengepul wajib diisi." }
+            require(cleanLocation.length in 1..80) { "Lokasi pasar/gudang wajib diisi." }
+            require(cleanPhone.length <= 30) { "Nomor telepon maksimal 30 karakter." }
+            require(offeredPricePerKg in 0L..1_000_000L) { "Harga penawaran tidak valid." }
+            require(cleanSchedule.length in 1..60) { "Jadwal penjemputan wajib diisi." }
+            require(minQuotaKg in 0L..10_000_000L) { "Kuota minimal tidak valid." }
+            require(cleanNotes.length <= 300) { "Catatan maksimal 300 karakter." }
+
+            val docRef = db.collection("users").document(uid).collection("collectors").document(collectorId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "name" to cleanName,
+                    "marketLocation" to cleanLocation,
+                    "phone" to cleanPhone,
+                    "offeredPricePerKg" to offeredPricePerKg,
+                    "pickupSchedule" to cleanSchedule,
+                    "minQuotaKg" to minQuotaKg,
+                    "lastSyncMillis" to System.currentTimeMillis(),
+                    "status" to status.name,
+                    "notes" to cleanNotes,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -505,21 +700,24 @@ class FarmRepository(
         amount: Long,
         monthKey: String,
         transactionDateMillis: Long,
-        notes: String
+        notes: String,
+        plotName: String = ""
     ): Result<Unit> {
         var docPath = "users/$userId/transactions"
         return try {
             val uid = requireUserId(userId)
             val cleanTitle = title.trim()
             val cleanNotes = notes.trim()
+            val cleanPlotName = plotName.trim()
             require(cleanTitle.length in 1..100) { "Judul transaksi wajib diisi." }
             require(amount in 1L..100_000_000_000L) { "Nominal transaksi harus > Rp 0." }
             require(monthKey.matches(Regex("^[0-9]{4}-[0-9]{2}$"))) { "Format bulan harus YYYY-MM." }
+            require(cleanPlotName.length <= 80) { "Nama lahan maksimal 80 karakter." }
             require(cleanNotes.length <= 300) { "Catatan maksimal 300 karakter." }
 
             val docRef = db.collection("users").document(uid).collection("transactions").document()
             docPath = docRef.path
-            val payload = mapOf(
+            val payload = mutableMapOf<String, Any>(
                 "title" to cleanTitle,
                 "type" to type.name,
                 "category" to category.name,
@@ -530,12 +728,64 @@ class FarmRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (cleanPlotName.isNotEmpty()) {
+                payload["plotName"] = cleanPlotName
+            }
             docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTransaction(
+        userId: String,
+        transactionId: String,
+        title: String,
+        type: TransactionType,
+        category: TransactionCategory,
+        amount: Long,
+        monthKey: String,
+        transactionDateMillis: Long,
+        notes: String,
+        plotName: String = ""
+    ): Result<Unit> {
+        var docPath = "users/$userId/transactions/$transactionId"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanTitle = title.trim()
+            val cleanNotes = notes.trim()
+            val cleanPlotName = plotName.trim()
+            require(transactionId.isNotBlank()) { "ID transaksi tidak valid." }
+            require(cleanTitle.length in 1..100) { "Judul transaksi wajib diisi." }
+            require(amount in 1L..100_000_000_000L) { "Nominal transaksi harus > Rp 0." }
+            require(monthKey.matches(Regex("^[0-9]{4}-[0-9]{2}$"))) { "Format bulan harus YYYY-MM." }
+            require(cleanPlotName.length <= 80) { "Nama lahan maksimal 80 karakter." }
+            require(cleanNotes.length <= 300) { "Catatan maksimal 300 karakter." }
+
+            val docRef = db.collection("users").document(uid).collection("transactions").document(transactionId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "title" to cleanTitle,
+                    "type" to type.name,
+                    "category" to category.name,
+                    "amount" to amount,
+                    "monthKey" to monthKey,
+                    "transactionDateMillis" to transactionDateMillis.coerceAtLeast(0L),
+                    "plotName" to cleanPlotName,
+                    "notes" to cleanNotes,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -601,6 +851,54 @@ class FarmRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateInventoryItem(
+        userId: String,
+        itemId: String,
+        name: String,
+        category: InventoryCategory,
+        quantity: Double,
+        unit: String,
+        minStockThreshold: Double,
+        unitPrice: Long,
+        notes: String
+    ): Result<Unit> {
+        var docPath = "users/$userId/inventory/$itemId"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanName = name.trim()
+            val cleanUnit = unit.trim()
+            val cleanNotes = notes.trim()
+            require(itemId.isNotBlank()) { "ID inventaris tidak valid." }
+            require(cleanName.length in 1..80) { "Nama barang inventaris wajib diisi." }
+            require(quantity in 0.0..1_000_000.0) { "Jumlah stok tidak valid." }
+            require(cleanUnit.length in 1..20) { "Satuan wajib diisi." }
+            require(minStockThreshold in 0.0..1_000_000.0) { "Batas stok minimal tidak valid." }
+            require(unitPrice in 0L..100_000_000L) { "Harga satuan tidak valid." }
+            require(cleanNotes.length <= 300) { "Catatan maksimal 300 karakter." }
+
+            val docRef = db.collection("users").document(uid).collection("inventory").document(itemId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "name" to cleanName,
+                    "category" to category.name,
+                    "quantity" to quantity,
+                    "unit" to cleanUnit,
+                    "minStockThreshold" to minStockThreshold,
+                    "unitPrice" to unitPrice,
+                    "notes" to cleanNotes,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }

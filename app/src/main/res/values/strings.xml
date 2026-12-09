@@ -19,5 +19,18 @@
     <string name="cd_back">Kembali</string>
     <string name="cd_refresh_weather">Perbarui data cuaca</string>
     <string name="cd_call_collector">Hubungi pengepul</string>
+    <string name="cd_open_menu">Buka menu navigasi AgroJagung</string>
+    <string name="menu_calculator">Kalkulator Agronomi</string>
+    <string name="menu_calendar_roi">Kalender Tanam &amp; ROI</string>
+    <string name="menu_export_report">Ekspor &amp; Laporan</string>
+    <string name="menu_smart_alerts">Notifikasi Pintar</string>
+    <string name="menu_about">Tentang AgroJagung</string>
+    <string name="action_retry">Coba Lagi</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_edit">Ubah</string>
+    <string name="cd_clear_search">Hapus pencarian</string>
+    <string name="cd_whatsapp_collector">Kirim penawaran WhatsApp ke pengepul</string>
     <string name="copyright_notice">Copyright © Muhammad Ashaful Ghulam</string>
 </resources>

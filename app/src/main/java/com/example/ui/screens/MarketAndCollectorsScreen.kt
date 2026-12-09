@@ -14,33 +14,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,15 +44,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.CollectorPartner
 import com.example.data.model.CollectorStatus
+import com.example.data.model.CornPlot
+import com.example.data.model.HarvestRecord
+import com.example.data.model.HarvestStatus
 import com.example.data.model.MarketPricePoint
+import com.example.data.model.WhatsAppOfferFormatter
 import com.example.ui.components.AgroEmptyState
+import com.example.ui.components.AgroErrorBanner
+import com.example.ui.components.AgroLoadingState
+import com.example.ui.components.AgroSearchField
 import com.example.ui.components.AgroStatusChip
 import com.example.ui.components.CommodityPriceTrendChart
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.CornGoldSecondary
 import com.example.ui.theme.ExpenseTerracotta
@@ -70,16 +70,23 @@ import com.example.ui.theme.ProfitEmerald
 import com.example.util.formatDecimal
 import com.example.util.formatRupiah
 import com.example.util.formatShortDate
-import com.example.util.formatShortDayMonth
 import com.example.util.formatWeight
 
 @Composable
 fun MarketAndCollectorsScreen(
+    farmerName: String,
+    plots: List<CornPlot>,
+    harvests: List<HarvestRecord>,
     marketPrices: List<MarketPricePoint>,
     collectors: List<CollectorPartner>,
-    onAddMarketPrice: (String, Long, Long, String) -> Unit,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+    onFeedback: (String) -> Unit,
+    onAddMarketPrice: (String, Long, Long, Long, String) -> Unit,
     onDeleteMarketPrice: (String) -> Unit,
     onAddCollector: (String, String, String, Long, String, Long, String) -> Unit,
+    onUpdateCollectorDetails: (String, String, String, String, Long, String, Long, CollectorStatus, String) -> Unit,
     onSyncCollectorQuote: (CollectorPartner, Long, String, CollectorStatus, Boolean) -> Unit,
     onDeleteCollector: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -87,7 +94,26 @@ fun MarketAndCollectorsScreen(
     val context = LocalContext.current
     var showAddPriceDialog by remember { mutableStateOf(false) }
     var showAddCollectorDialog by remember { mutableStateOf(false) }
+    var editingCollector by remember { mutableStateOf<CollectorPartner?>(null) }
     var syncingCollector by remember { mutableStateOf<CollectorPartner?>(null) }
+    var deletingPrice by remember { mutableStateOf<MarketPricePoint?>(null) }
+    var deletingCollector by remember { mutableStateOf<CollectorPartner?>(null) }
+    var collectorSearch by remember { mutableStateOf("") }
+
+    val readyHarvests = remember(harvests) {
+        harvests.filter {
+            it.status == HarvestStatus.SIAP_JUAL.name || it.status == HarvestStatus.DIJEMUR.name
+        }
+    }
+
+    val filteredCollectors = remember(collectors, collectorSearch) {
+        val q = collectorSearch.trim().lowercase()
+        if (q.isEmpty()) collectors else collectors.filter {
+            it.name.lowercase().contains(q) ||
+                it.marketLocation.lowercase().contains(q) ||
+                it.pickupSchedule.lowercase().contains(q)
+        }
+    }
 
     val latest = marketPrices.lastOrNull()
     val previous = if (marketPrices.size >= 2) marketPrices[marketPrices.size - 2] else null
@@ -100,6 +126,10 @@ fun MarketAndCollectorsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (errorMessage != null) {
+            item { AgroErrorBanner(message = errorMessage, onRetry = onRetry) }
+        }
+
         // Price Summary Cards
         item {
             Row(
@@ -175,7 +205,7 @@ fun MarketAndCollectorsScreen(
             }
         }
 
-        // Commodity Price Trend Chart
+        // Interactive Commodity Price Trend Chart
         item {
             CommodityPriceTrendChart(points = marketPrices)
         }
@@ -205,7 +235,7 @@ fun MarketAndCollectorsScreen(
                     subtitle = "Sumber pasar & pengepul tercatat"
                 )
             }
-            items(marketPrices.reversed().take(5), key = { it.id }) { pt ->
+            items(marketPrices.reversed().take(6), key = { it.id }) { pt ->
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(14.dp),
@@ -223,7 +253,7 @@ fun MarketAndCollectorsScreen(
                             Text("Kering: ${formatRupiah(pt.dryKernelPrice)}", style = MaterialTheme.typography.labelMedium, color = CornGoldSecondary)
                             Text("Basah: ${formatRupiah(pt.wetKernelPrice)}", style = MaterialTheme.typography.labelSmall, color = ForestLeafPrimary)
                         }
-                        IconButton(onClick = { onDeleteMarketPrice(pt.id) }) {
+                        IconButton(onClick = { deletingPrice = pt }) {
                             Icon(Icons.Filled.Delete, contentDescription = "Hapus harga", tint = MaterialTheme.colorScheme.outline)
                         }
                     }
@@ -236,7 +266,7 @@ fun MarketAndCollectorsScreen(
             Spacer(Modifier.height(4.dp))
             SectionHeader(
                 title = "Integrasi Pengepul Pasar",
-                subtitle = "Penawaran harga berkala & jadwal penjemputan",
+                subtitle = "Penawaran harga berkala, jadwal jemput & WhatsApp",
                 action = {
                     FilledTonalButton(
                         onClick = { showAddCollectorDialog = true },
@@ -251,19 +281,44 @@ fun MarketAndCollectorsScreen(
             )
         }
 
-        if (collectors.isEmpty()) {
+        if (collectors.isNotEmpty()) {
+            item {
+                AgroSearchField(
+                    query = collectorSearch,
+                    onQueryChange = { collectorSearch = it },
+                    placeholder = "Cari nama pengepul, pasar, atau jadwal...",
+                    testTagName = "search_collectors_field"
+                )
+            }
+        }
+
+        if (isLoading && collectors.isEmpty()) {
+            item { AgroLoadingState("Memuat data pasar & pengepul...") }
+        } else if (collectors.isEmpty()) {
             item {
                 AgroEmptyState(
                     icon = Icons.Filled.LocalShipping,
                     title = "Belum Ada Mitra Pengepul",
-                    description = "Daftarkan pengepul, koperasi, atau pembeli pasar induk untuk membandingkan harga tawar dan menjadwalkan penjemputan berkala.",
+                    description = "Daftarkan pengepul, koperasi, atau pembeli pasar induk untuk membandingkan harga tawar, mengirim penawaran WhatsApp, dan menjadwalkan penjemputan.",
                     ctaLabel = "Tambah Mitra Pengepul",
                     onCtaClick = { showAddCollectorDialog = true }
                 )
             }
+        } else if (filteredCollectors.isEmpty()) {
+            item {
+                AgroEmptyState(
+                    icon = Icons.Filled.LocalShipping,
+                    title = "Pengepul Tidak Ditemukan",
+                    description = "Ubah kata kunci pencarian Anda untuk melihat seluruh mitra pengepul.",
+                    ctaLabel = "Tampilkan Semua",
+                    onCtaClick = { collectorSearch = "" }
+                )
+            }
         } else {
-            items(collectors, key = { it.id }) { collector ->
+            items(filteredCollectors, key = { it.id }) { collector ->
                 val status = CollectorStatus.fromRaw(collector.status)
+                val normalizedWa = WhatsAppOfferFormatter.normalizeIndonesianPhone(collector.phone)
+
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     shape = RoundedCornerShape(20.dp),
@@ -325,32 +380,82 @@ fun MarketAndCollectorsScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Sinkron Berkala")
+                                Spacer(Modifier.width(4.dp))
+                                Text("Sinkron")
                             }
 
-                            if (collector.phone.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val dialIntent = Intent(
-                                            Intent.ACTION_DIAL,
-                                            Uri.parse("tel:${collector.phone}")
-                                        )
-                                        runCatching { context.startActivity(dialIntent) }
-                                    },
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Call,
-                                        contentDescription = stringResource(R.string.cd_call_collector),
-                                        modifier = Modifier.size(16.dp)
+                            OutlinedButton(
+                                onClick = {
+                                    val msg = WhatsAppOfferFormatter.buildOfferMessage(
+                                        farmerName = farmerName,
+                                        collector = collector,
+                                        readyHarvests = readyHarvests,
+                                        plots = plots
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Hubungi")
+                                    val opened = if (normalizedWa != null) {
+                                        val waUri = Uri.parse("https://wa.me/$normalizedWa?text=${Uri.encode(msg)}")
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, waUri))
+                                            true
+                                        }.getOrDefault(false)
+                                    } else false
+
+                                    if (!opened) {
+                                        val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, msg)
+                                        }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(fallbackIntent, "Kirim Penawaran ke ${collector.name}"))
+                                        }.onFailure {
+                                            onFeedback("Tidak ada aplikasi pesan yang tersedia.")
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("whatsapp_offer_${collector.id}")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = stringResource(R.string.cd_whatsapp_collector),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = ProfitEmerald
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Tawar WA")
+                            }
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (collector.phone.isNotBlank()) {
+                                    IconButton(
+                                        onClick = {
+                                            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${collector.phone}"))
+                                            runCatching { context.startActivity(dialIntent) }
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Call,
+                                            contentDescription = stringResource(R.string.cd_call_collector),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { editingCollector = collector }) {
+                                    Icon(
+                                        Icons.Filled.Edit,
+                                        contentDescription = "Edit mitra pengepul",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
-
-                            IconButton(onClick = { onDeleteCollector(collector.id) }) {
+                            IconButton(onClick = { deletingCollector = collector }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Hapus pengepul", tint = MaterialTheme.colorScheme.error)
                             }
                         }
@@ -365,19 +470,30 @@ fun MarketAndCollectorsScreen(
     if (showAddPriceDialog) {
         AddMarketPriceDialog(
             onDismiss = { showAddPriceDialog = false },
-            onSave = { label, dry, wet, source ->
-                onAddMarketPrice(label, dry, wet, source)
+            onSave = { label, recordedAt, dry, wet, source ->
+                onAddMarketPrice(label, recordedAt, dry, wet, source)
                 showAddPriceDialog = false
             }
         )
     }
 
     if (showAddCollectorDialog) {
-        AddCollectorDialog(
+        AddOrEditCollectorDialog(
             onDismiss = { showAddCollectorDialog = false },
-            onSave = { name, loc, phone, price, schedule, quota, notes ->
+            onSave = { name, loc, phone, price, schedule, quota, _, notes ->
                 onAddCollector(name, loc, phone, price, schedule, quota, notes)
                 showAddCollectorDialog = false
+            }
+        )
+    }
+
+    editingCollector?.let { partner ->
+        AddOrEditCollectorDialog(
+            initialCollector = partner,
+            onDismiss = { editingCollector = null },
+            onSave = { name, loc, phone, price, schedule, quota, status, notes ->
+                onUpdateCollectorDetails(partner.id, name, loc, phone, price, schedule, quota, status, notes)
+                editingCollector = null
             }
         )
     }
@@ -392,228 +508,28 @@ fun MarketAndCollectorsScreen(
             }
         )
     }
-}
 
-@Composable
-private fun AddMarketPriceDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, Long, Long, String) -> Unit
-) {
-    var dateLabel by remember { mutableStateOf(formatShortDayMonth(System.currentTimeMillis())) }
-    var dryPriceText by remember { mutableStateOf("") }
-    var wetPriceText by remember { mutableStateOf("") }
-    var source by remember { mutableStateOf("Pasar Induk / Pengepul Lokal") }
-    var error by remember { mutableStateOf<String?>(null) }
+    deletingPrice?.let { pt ->
+        ConfirmDeleteDialog(
+            title = "Hapus Data Harga?",
+            message = "Riwayat harga ${pt.marketSource} (${pt.dateLabel}) akan dihapus dari grafik tren komoditas.",
+            onConfirm = {
+                onDeleteMarketPrice(pt.id)
+                deletingPrice = null
+            },
+            onDismiss = { deletingPrice = null }
+        )
+    }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Catat Harga Komoditas Jagung") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = dateLabel,
-                    onValueChange = { dateLabel = it },
-                    label = { Text("Tanggal (Label Grafik)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = dryPriceText,
-                    onValueChange = { dryPriceText = it },
-                    label = { Text("Pipilan Kering KA 15% (Rp/kg)") },
-                    placeholder = { Text("5750") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = wetPriceText,
-                    onValueChange = { wetPriceText = it },
-                    label = { Text("Pipilan Basah KA 25% (Rp/kg)") },
-                    placeholder = { Text("4400") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = source,
-                    onValueChange = { source = it },
-                    label = { Text("Sumber Pasar / Pengepul") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val dry = dryPriceText.toLongOrNull()
-                val wet = wetPriceText.toLongOrNull()
-                when {
-                    dateLabel.isBlank() -> error = "Label tanggal wajib diisi."
-                    dry == null || dry <= 0L -> error = "Harga pipilan kering harus > 0."
-                    wet == null || wet < 0L -> error = "Harga pipilan basah tidak valid."
-                    source.isBlank() -> error = "Sumber pasar wajib diisi."
-                    else -> onSave(dateLabel, dry, wet, source)
-                }
-            }) { Text("Simpan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
-    )
-}
-
-@Composable
-private fun AddCollectorDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, String, String, Long, String, Long, String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var priceText by remember { mutableStateOf("5700") }
-    var schedule by remember { mutableStateOf("Setiap Senin & Kamis") }
-    var quotaText by remember { mutableStateOf("1000") }
-    var notes by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Tambah Mitra Pengepul Pasar") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nama Pengepul / Koperasi") },
-                    placeholder = { Text("UD Sumber Tani / Pengepul Pak Budi") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = location,
-                    onValueChange = { location = it },
-                    label = { Text("Lokasi Pasar / Gudang") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Nomor Telepon / WA") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = priceText,
-                        onValueChange = { priceText = it },
-                        label = { Text("Harga (Rp/kg)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = quotaText,
-                        onValueChange = { quotaText = it },
-                        label = { Text("Kuota Min (kg)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedTextField(
-                    value = schedule,
-                    onValueChange = { schedule = it },
-                    label = { Text("Jadwal Penjemputan Berkala") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Syarat Kadar Air / Pembayaran") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val price = priceText.toLongOrNull() ?: 0L
-                val quota = quotaText.toLongOrNull() ?: 0L
-                when {
-                    name.isBlank() -> error = "Nama pengepul wajib diisi."
-                    location.isBlank() -> error = "Lokasi pasar/gudang wajib diisi."
-                    schedule.isBlank() -> error = "Jadwal penjemputan wajib diisi."
-                    else -> onSave(name, location, phone, price, schedule, quota, notes)
-                }
-            }) { Text("Simpan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
-    )
-}
-
-@Composable
-private fun SyncCollectorDialog(
-    collector: CollectorPartner,
-    onDismiss: () -> Unit,
-    onConfirm: (Long, String, CollectorStatus, Boolean) -> Unit
-) {
-    var priceText by remember { mutableStateOf(collector.offeredPricePerKg.toString()) }
-    var schedule by remember { mutableStateOf(collector.pickupSchedule) }
-    var status by remember { mutableStateOf(CollectorStatus.fromRaw(collector.status)) }
-    var pushToMarketChart by remember { mutableStateOf(true) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Sinkron Berkala: ${collector.name}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = priceText,
-                    onValueChange = { priceText = it },
-                    label = { Text("Penawaran Harga Terbaru (Rp/kg)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = schedule,
-                    onValueChange = { schedule = it },
-                    label = { Text("Jadwal Angkut / Pengiriman") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(CollectorStatus.entries) { st ->
-                        FilterChip(
-                            selected = status == st,
-                            onClick = { status = st },
-                            label = { Text(st.label) }
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = pushToMarketChart, onCheckedChange = { pushToMarketChart = it })
-                    Text("Simpan juga ke Grafik Tren Harga Pasar", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val price = priceText.toLongOrNull() ?: collector.offeredPricePerKg
-                onConfirm(price, schedule.ifBlank { collector.pickupSchedule }, status, pushToMarketChart)
-            }) { Text("Sinkronkan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
-    )
+    deletingCollector?.let { partner ->
+        ConfirmDeleteDialog(
+            title = "Hapus Mitra Pengepul?",
+            message = "Data mitra ${partner.name} (${partner.marketLocation}) akan dihapus permanen.",
+            onConfirm = {
+                onDeleteCollector(partner.id)
+                deletingCollector = null
+            },
+            onDismiss = { deletingCollector = null }
+        )
+    }
 }

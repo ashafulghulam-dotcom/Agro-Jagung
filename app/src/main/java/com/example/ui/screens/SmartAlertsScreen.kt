@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,9 +36,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -57,9 +60,11 @@ import com.example.data.model.AlertCategory
 import com.example.data.model.AlertPriority
 import com.example.ui.components.AgroEmptyState
 import com.example.ui.components.AgroStatusChip
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.theme.ExpenseTerracotta
 import com.example.ui.theme.ProfitEmerald
 import com.example.ui.theme.WarningAmber
+import com.example.util.AgroReminderScheduler
 import com.example.util.SmartNotificationHelper
 import com.example.viewmodel.DerivedSmartAlert
 
@@ -67,6 +72,8 @@ import com.example.viewmodel.DerivedSmartAlert
 @Composable
 fun SmartAlertsScreen(
     alerts: List<DerivedSmartAlert>,
+    autoReminderEnabled: Boolean,
+    onToggleAutoReminder: (Boolean) -> Unit,
     onBack: () -> Unit,
     onAddCustomAlert: (String, String, AlertCategory, AlertPriority) -> Unit,
     onToggleAcknowledge: (String, Boolean) -> Unit,
@@ -77,6 +84,7 @@ fun SmartAlertsScreen(
 
     val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
+    var deletingAlert by remember { mutableStateOf<DerivedSmartAlert?>(null) }
 
     fun dispatchTopAlertToSystem() {
         val top = alerts.firstOrNull { !it.acknowledged } ?: alerts.firstOrNull()
@@ -135,29 +143,65 @@ fun SmartAlertsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Automatic Background Scheduler Card (WorkManager)
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Filled.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Peringatan Otomatis Real-Time", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Memantau stok pupuk menipis, hujan/angin ekstrem, lonjakan harga pasar, dan lahan siap panen.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
                             )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Pengingat Otomatis Latar Belakang", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Memeriksa cuaca ekstrem, stok pupuk menipis, & jadwal kalender HST setiap 12 jam secara otomatis.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoReminderEnabled,
+                                onCheckedChange = { enabled ->
+                                    onToggleAutoReminder(enabled)
+                                    if (enabled) {
+                                        AgroReminderScheduler.schedulePeriodicReminders(context)
+                                        onNotifyFeedback("Pengingat otomatis latar belakang diaktifkan (tiap 12 jam).")
+                                    } else {
+                                        AgroReminderScheduler.cancelPeriodicReminders(context)
+                                        onNotifyFeedback("Pengingat otomatis latar belakang dinonaktifkan.")
+                                    }
+                                },
+                                modifier = Modifier.testTag("auto_reminder_switch")
+                            )
+                        }
+
+                        if (autoReminderEnabled) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        !SmartNotificationHelper.hasNotificationPermission(context)
+                                    ) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        AgroReminderScheduler.triggerImmediateBackgroundCheck(context)
+                                        onNotifyFeedback("Pemeriksaan latar belakang dijadwalkan sekarang.")
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Jalankan Pemeriksaan Latar Belakang Sekarang")
+                            }
                         }
                     }
                 }
@@ -248,7 +292,7 @@ fun SmartAlertsScreen(
                                                 tint = if (alert.acknowledged) ProfitEmerald else MaterialTheme.colorScheme.outline
                                             )
                                         }
-                                        IconButton(onClick = { onDeleteAlert(alert.id) }) {
+                                        IconButton(onClick = { deletingAlert = alert }) {
                                             Icon(
                                                 Icons.Filled.Delete,
                                                 contentDescription = "Hapus pengingat",
@@ -280,6 +324,18 @@ fun SmartAlertsScreen(
                 onAddCustomAlert(title, message, category, priority)
                 showCreateDialog = false
             }
+        )
+    }
+
+    deletingAlert?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Hapus Pengingat?",
+            message = "Pengingat \"${target.title}\" akan dihapus permanen.",
+            onConfirm = {
+                onDeleteAlert(target.id)
+                deletingAlert = null
+            },
+            onDismiss = { deletingAlert = null }
         )
     }
 }

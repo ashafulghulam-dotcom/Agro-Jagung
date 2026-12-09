@@ -14,21 +14,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Agriculture
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Grass
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -36,13 +33,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,16 +49,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CollectorPartner
 import com.example.data.model.CornPlot
 import com.example.data.model.GrowthStage
 import com.example.data.model.HarvestRecord
 import com.example.data.model.HarvestStatus
+import com.example.data.model.PlantingCalendarEngine
 import com.example.data.model.QualityGrade
 import com.example.ui.components.AgroEmptyState
+import com.example.ui.components.AgroErrorBanner
+import com.example.ui.components.AgroLoadingState
+import com.example.ui.components.AgroSearchField
 import com.example.ui.components.AgroStatusChip
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.CornGoldSecondary
 import com.example.ui.theme.MonoKpiMedium
@@ -79,10 +79,17 @@ fun HarvestAndPlotsScreen(
     plots: List<CornPlot>,
     harvests: List<HarvestRecord>,
     collectors: List<CollectorPartner>,
+    isLoadingPlots: Boolean,
+    isLoadingHarvests: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+    onOpenCalendarAndRoi: () -> Unit,
     onAddPlot: (String, String, Double, GrowthStage, Long, Double, String, String) -> Unit,
+    onUpdatePlotDetails: (String, String, String, Double, GrowthStage, Long, Double, String, String) -> Unit,
     onAdvancePlotStage: (CornPlot, GrowthStage, Long) -> Unit,
     onDeletePlot: (String) -> Unit,
-    onAddHarvest: (String, String, Double, Double, QualityGrade, Long, String, HarvestStatus, String, Boolean) -> Unit,
+    onAddHarvest: (String, String, Double, Double, QualityGrade, Long, String, HarvestStatus, Long, String, Boolean) -> Unit,
+    onUpdateHarvestDetails: (HarvestRecord, String, String, Double, Double, QualityGrade, Long, String, HarvestStatus, Long, String, Boolean) -> Unit,
     onUpdateHarvestStatus: (HarvestRecord, HarvestStatus, String, Long, Boolean) -> Unit,
     onDeleteHarvest: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -90,8 +97,12 @@ fun HarvestAndPlotsScreen(
     var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Panen, 1 = Lahan Hulu
     var showAddHarvestDialog by remember { mutableStateOf(false) }
     var showAddPlotDialog by remember { mutableStateOf(false) }
-    var editingHarvest by remember { mutableStateOf<HarvestRecord?>(null) }
-    var editingPlot by remember { mutableStateOf<CornPlot?>(null) }
+    var statusUpdatingHarvest by remember { mutableStateOf<HarvestRecord?>(null) }
+    var fullEditingHarvest by remember { mutableStateOf<HarvestRecord?>(null) }
+    var stageUpdatingPlot by remember { mutableStateOf<CornPlot?>(null) }
+    var fullEditingPlot by remember { mutableStateOf<CornPlot?>(null) }
+    var deletingHarvest by remember { mutableStateOf<HarvestRecord?>(null) }
+    var deletingPlot by remember { mutableStateOf<CornPlot?>(null) }
 
     Column(modifier = modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(
@@ -120,34 +131,59 @@ fun HarvestAndPlotsScreen(
         if (selectedSubTab == 0) {
             HarvestListContent(
                 harvests = harvests,
+                isLoading = isLoadingHarvests,
+                errorMessage = errorMessage,
+                onRetry = onRetry,
                 onAddClick = { showAddHarvestDialog = true },
-                onUpdateStatusClick = { editingHarvest = it },
-                onDeleteClick = onDeleteHarvest
+                onUpdateStatusClick = { statusUpdatingHarvest = it },
+                onEditClick = { fullEditingHarvest = it },
+                onDeleteClick = { deletingHarvest = it }
             )
         } else {
             PlotsListContent(
                 plots = plots,
+                isLoading = isLoadingPlots,
+                errorMessage = errorMessage,
+                onRetry = onRetry,
+                onOpenCalendarAndRoi = onOpenCalendarAndRoi,
                 onAddClick = { showAddPlotDialog = true },
-                onAdvanceStageClick = { editingPlot = it },
-                onDeleteClick = onDeletePlot
+                onAdvanceStageClick = { stageUpdatingPlot = it },
+                onEditClick = { fullEditingPlot = it },
+                onDeleteClick = { deletingPlot = it }
             )
         }
     }
 
     if (showAddHarvestDialog) {
-        AddHarvestDialog(
+        AddOrEditHarvestDialog(
             plots = plots,
             collectors = collectors,
             onDismiss = { showAddHarvestDialog = false },
-            onSave = { plotName, variety, weight, moisture, grade, price, buyer, status, notes, autoIncome ->
-                onAddHarvest(plotName, variety, weight, moisture, grade, price, buyer, status, notes, autoIncome)
+            onSave = { plotName, variety, weight, moisture, grade, price, buyer, status, dateMs, notes, autoIncome ->
+                onAddHarvest(plotName, variety, weight, moisture, grade, price, buyer, status, dateMs, notes, autoIncome)
                 showAddHarvestDialog = false
             }
         )
     }
 
+    fullEditingHarvest?.let { target ->
+        AddOrEditHarvestDialog(
+            initialHarvest = target,
+            plots = plots,
+            collectors = collectors,
+            onDismiss = { fullEditingHarvest = null },
+            onSave = { plotName, variety, weight, moisture, grade, price, buyer, status, dateMs, notes, autoIncome ->
+                onUpdateHarvestDetails(
+                    target, plotName, variety, weight, moisture, grade, price,
+                    buyer, status, dateMs, notes, autoIncome
+                )
+                fullEditingHarvest = null
+            }
+        )
+    }
+
     if (showAddPlotDialog) {
-        AddPlotDialog(
+        AddOrEditPlotDialog(
             onDismiss = { showAddPlotDialog = false },
             onSave = { name, variety, area, stage, hst, estYield, loc, notes ->
                 onAddPlot(name, variety, area, stage, hst, estYield, loc, notes)
@@ -156,26 +192,61 @@ fun HarvestAndPlotsScreen(
         )
     }
 
-    editingHarvest?.let { target ->
-        UpdateHarvestStatusDialog(
-            harvest = target,
-            collectors = collectors,
-            onDismiss = { editingHarvest = null },
-            onConfirm = { newStatus, buyer, price, recordIncome ->
-                onUpdateHarvestStatus(target, newStatus, buyer, price, recordIncome)
-                editingHarvest = null
+    fullEditingPlot?.let { target ->
+        AddOrEditPlotDialog(
+            initialPlot = target,
+            onDismiss = { fullEditingPlot = null },
+            onSave = { name, variety, area, stage, hst, estYield, loc, notes ->
+                onUpdatePlotDetails(target.id, name, variety, area, stage, hst, estYield, loc, notes)
+                fullEditingPlot = null
             }
         )
     }
 
-    editingPlot?.let { target ->
+    statusUpdatingHarvest?.let { target ->
+        UpdateHarvestStatusDialog(
+            harvest = target,
+            collectors = collectors,
+            onDismiss = { statusUpdatingHarvest = null },
+            onConfirm = { newStatus, buyer, price, recordIncome ->
+                onUpdateHarvestStatus(target, newStatus, buyer, price, recordIncome)
+                statusUpdatingHarvest = null
+            }
+        )
+    }
+
+    stageUpdatingPlot?.let { target ->
         UpdatePlotStageDialog(
             plot = target,
-            onDismiss = { editingPlot = null },
+            onDismiss = { stageUpdatingPlot = null },
             onConfirm = { stage, hst ->
                 onAdvancePlotStage(target, stage, hst)
-                editingPlot = null
+                stageUpdatingPlot = null
             }
+        )
+    }
+
+    deletingHarvest?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Hapus Catatan Panen?",
+            message = "Catatan panen ${target.plotName} (${formatWeight(target.weightKg)}) akan dihapus permanen dari cloud.",
+            onConfirm = {
+                onDeleteHarvest(target.id)
+                deletingHarvest = null
+            },
+            onDismiss = { deletingHarvest = null }
+        )
+    }
+
+    deletingPlot?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Hapus Blok Lahan?",
+            message = "Blok lahan ${target.name} (${target.variety}) beserta checklist kalender tanamnya akan dihapus permanen.",
+            onConfirm = {
+                onDeletePlot(target.id)
+                deletingPlot = null
+            },
+            onDismiss = { deletingPlot = null }
         )
     }
 }
@@ -183,10 +254,29 @@ fun HarvestAndPlotsScreen(
 @Composable
 private fun HarvestListContent(
     harvests: List<HarvestRecord>,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
     onAddClick: () -> Unit,
     onUpdateStatusClick: (HarvestRecord) -> Unit,
-    onDeleteClick: (String) -> Unit
+    onEditClick: (HarvestRecord) -> Unit,
+    onDeleteClick: (HarvestRecord) -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf<HarvestStatus?>(null) }
+
+    val filtered = remember(harvests, searchQuery, statusFilter) {
+        val q = searchQuery.trim().lowercase()
+        harvests.filter { item ->
+            val matchesStatus = statusFilter == null || item.status == statusFilter!!.name
+            val matchesQuery = q.isEmpty() ||
+                item.plotName.lowercase().contains(q) ||
+                item.variety.lowercase().contains(q) ||
+                item.buyerName.lowercase().contains(q)
+            matchesStatus && matchesQuery
+        }
+    }
+
     val totalKg = harvests.sumOf { it.weightKg }
     val avgMoisture = if (harvests.isNotEmpty()) harvests.map { it.moisturePercent }.average() else 0.0
     val totalSales = harvests.filter { it.status == HarvestStatus.TERJUAL.name }.sumOf { it.totalRevenue }
@@ -196,6 +286,12 @@ private fun HarvestListContent(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (errorMessage != null) {
+            item {
+                AgroErrorBanner(message = errorMessage, onRetry = onRetry)
+            }
+        }
+
         item {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
@@ -242,18 +338,62 @@ private fun HarvestListContent(
             )
         }
 
-        if (harvests.isEmpty()) {
+        if (harvests.isNotEmpty()) {
+            item {
+                AgroSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Cari blok lahan, varietas, atau pengepul...",
+                    testTagName = "search_harvests_field"
+                )
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        FilterChip(
+                            selected = statusFilter == null,
+                            onClick = { statusFilter = null },
+                            label = { Text("Semua (${harvests.size})") }
+                        )
+                    }
+                    items(HarvestStatus.entries) { st ->
+                        FilterChip(
+                            selected = statusFilter == st,
+                            onClick = { statusFilter = st },
+                            label = { Text(st.label) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isLoading && harvests.isEmpty()) {
+            item { AgroLoadingState("Memuat catatan panen...") }
+        } else if (harvests.isEmpty()) {
             item {
                 AgroEmptyState(
                     icon = Icons.Filled.Agriculture,
                     title = "Belum Ada Catatan Panen",
-                    description = "Catat hasil panen pipilan jagung lengkap dengan kadar air, grade mutu, dan harga pengepul secara digital.",
+                    description = "Catat hasil panen pipilan jagung lengkap dengan kadar air, grade mutu, tanggal panen, dan harga pengepul secara digital.",
                     ctaLabel = "Catat Panen Pertama",
                     onCtaClick = onAddClick
                 )
             }
+        } else if (filtered.isEmpty()) {
+            item {
+                AgroEmptyState(
+                    icon = Icons.Filled.Agriculture,
+                    title = "Tidak Ada Hasil Cocok",
+                    description = "Coba ubah kata kunci pencarian atau filter status panen Anda.",
+                    ctaLabel = "Reset Filter",
+                    onCtaClick = {
+                        searchQuery = ""
+                        statusFilter = null
+                    }
+                )
+            }
         } else {
-            items(harvests, key = { it.id }) { item ->
+            items(filtered, key = { it.id }) { item ->
                 val status = HarvestStatus.fromRaw(item.status)
                 val grade = QualityGrade.fromRaw(item.qualityGrade)
                 val locked = status == HarvestStatus.TERJUAL
@@ -350,17 +490,26 @@ private fun HarvestListContent(
                                     )
                                 }
                             } else {
-                                FilledTonalButton(
-                                    onClick = { onUpdateStatusClick(item) },
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Perbarui Status / Jual")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilledTonalButton(
+                                        onClick = { onUpdateStatusClick(item) },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Status / Jual")
+                                    }
+                                    IconButton(onClick = { onEditClick(item) }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = "Edit detail panen",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
 
-                            IconButton(onClick = { onDeleteClick(item.id) }) {
+                            IconButton(onClick = { onDeleteClick(item) }) {
                                 Icon(
                                     imageVector = Icons.Filled.Delete,
                                     contentDescription = "Hapus catatan panen",
@@ -379,19 +528,40 @@ private fun HarvestListContent(
 @Composable
 private fun PlotsListContent(
     plots: List<CornPlot>,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+    onOpenCalendarAndRoi: () -> Unit,
     onAddClick: () -> Unit,
     onAdvanceStageClick: (CornPlot) -> Unit,
-    onDeleteClick: (String) -> Unit
+    onEditClick: (CornPlot) -> Unit,
+    onDeleteClick: (CornPlot) -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filtered = remember(plots, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) plots else plots.filter {
+            it.name.lowercase().contains(q) ||
+                it.variety.lowercase().contains(q) ||
+                it.locationName.lowercase().contains(q)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (errorMessage != null) {
+            item {
+                AgroErrorBanner(message = errorMessage, onRetry = onRetry)
+            }
+        }
+
         item {
             SectionHeader(
                 title = "Blok Lahan Jagung (Hulu)",
-                subtitle = "Kelola varietas, luas tanam, dan progres HST",
+                subtitle = "Kelola varietas, luas tanam, kalender HST, dan ROI",
                 action = {
                     Button(
                         onClick = onAddClick,
@@ -406,20 +576,59 @@ private fun PlotsListContent(
             )
         }
 
-        if (plots.isEmpty()) {
+        if (plots.isNotEmpty()) {
+            item {
+                OutlinedButton(
+                    onClick = onOpenCalendarAndRoi,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_calendar_roi_shortcut")
+                ) {
+                    Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Buka Kalender Tanam HST & Analisis HPP/ROI")
+                }
+            }
+            item {
+                AgroSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Cari blok lahan, varietas, atau lokasi...",
+                    testTagName = "search_plots_field"
+                )
+            }
+        }
+
+        if (isLoading && plots.isEmpty()) {
+            item { AgroLoadingState("Memuat data blok lahan...") }
+        } else if (plots.isEmpty()) {
             item {
                 AgroEmptyState(
                     icon = Icons.Filled.Grass,
                     title = "Belum Ada Blok Lahan",
-                    description = "Tambahkan blok lahan jagung Anda untuk memantau fase tumbuh dan estimasi bobot panen.",
+                    description = "Tambahkan blok lahan jagung Anda untuk memantau fase tumbuh, kalender pemupukan HST, dan estimasi hasil panen.",
                     ctaLabel = "Tambah Lahan Baru",
                     onCtaClick = onAddClick
                 )
             }
+        } else if (filtered.isEmpty()) {
+            item {
+                AgroEmptyState(
+                    icon = Icons.Filled.Grass,
+                    title = "Lahan Tidak Ditemukan",
+                    description = "Tidak ada blok lahan yang sesuai dengan kata kunci pencarian Anda.",
+                    ctaLabel = "Tampilkan Semua",
+                    onCtaClick = { searchQuery = "" }
+                )
+            }
         } else {
-            items(plots, key = { it.id }) { plot ->
+            items(filtered, key = { it.id }) { plot ->
                 val stage = GrowthStage.fromRaw(plot.growthStage)
                 val progress = (plot.daysAfterPlanting.toFloat() / 105f).coerceIn(0f, 1f)
+                val daysToHarvest = PlantingCalendarEngine.estimatedDaysToHarvest(plot)
+                val doneMilestones = plot.completedTasks.size
+
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     shape = RoundedCornerShape(20.dp),
@@ -451,8 +660,15 @@ private fun PlotsListContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Umur: ${plot.daysAfterPlanting} HST (${stage.hstRange})", style = MaterialTheme.typography.labelSmall)
-                            Text("Target: ${formatWeight(plot.estimatedYieldKg)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Umur: ${plot.daysAfterPlanting} HST • Est. Panen ${daysToHarvest} hr lagi",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Text(
+                                "Target: ${formatWeight(plot.estimatedYieldKg)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(
@@ -462,8 +678,14 @@ private fun PlotsListContent(
                                 .height(7.dp)
                                 .clip(RoundedCornerShape(999.dp))
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Checklist Budidaya: $doneMilestones/${PlantingCalendarEngine.standardCornMilestones.size} tahap selesai",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ProfitEmerald
+                        )
                         if (plot.notes.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
                             Text(plot.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.height(8.dp))
@@ -472,15 +694,24 @@ private fun PlotsListContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FilledTonalButton(
-                                onClick = { onAdvanceStageClick(plot) },
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Update Fase / HST")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilledTonalButton(
+                                    onClick = { onAdvanceStageClick(plot) },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Filled.TrendingUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Fase / HST")
+                                }
+                                IconButton(onClick = { onEditClick(plot) }) {
+                                    Icon(
+                                        Icons.Filled.Edit,
+                                        contentDescription = "Edit detail lahan",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
-                            IconButton(onClick = { onDeleteClick(plot.id) }) {
+                            IconButton(onClick = { onDeleteClick(plot) }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Hapus lahan", tint = MaterialTheme.colorScheme.error)
                             }
                         }
@@ -490,387 +721,4 @@ private fun PlotsListContent(
         }
         item { Spacer(Modifier.height(16.dp)) }
     }
-}
-
-@Composable
-private fun AddPlotDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, String, Double, GrowthStage, Long, Double, String, String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var variety by remember { mutableStateOf("NK 212") }
-    var areaText by remember { mutableStateOf("1.0") }
-    var hstText by remember { mutableStateOf("30") }
-    var estYieldText by remember { mutableStateOf("7500") }
-    var location by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var selectedStage by remember { mutableStateOf(GrowthStage.VEGETATIF) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Tambah Blok Lahan Hulu") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nama Blok Lahan") },
-                    placeholder = { Text("Blok Utara A1") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = variety,
-                    onValueChange = { variety = it },
-                    label = { Text("Varietas Jagung") },
-                    placeholder = { Text("NK 212 / Bisi 18 / P32") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = areaText,
-                        onValueChange = { areaText = it },
-                        label = { Text("Luas (ha)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = hstText,
-                        onValueChange = { hstText = it },
-                        label = { Text("Umur (HST)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedTextField(
-                    value = estYieldText,
-                    onValueChange = { estYieldText = it },
-                    label = { Text("Estimasi Panen (kg)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = location,
-                    onValueChange = { location = it },
-                    label = { Text("Desa / Wilayah") },
-                    placeholder = { Text("Kec. Purwodadi, Grobogan") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Fase Pertumbuhan:", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(GrowthStage.entries) { stage ->
-                        FilterChip(
-                            selected = selectedStage == stage,
-                            onClick = { selectedStage = stage },
-                            label = { Text(stage.label) }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Catatan Agronomi (opsional)") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val area = areaText.replace(",", ".").toDoubleOrNull()
-                val hst = hstText.toLongOrNull()
-                val est = estYieldText.replace(",", ".").toDoubleOrNull() ?: 0.0
-                when {
-                    name.isBlank() -> error = "Nama blok lahan wajib diisi."
-                    variety.isBlank() -> error = "Varietas wajib diisi."
-                    area == null || area <= 0.0 -> error = "Luas lahan harus angka > 0."
-                    hst == null || hst !in 0L..365L -> error = "HST harus 0-365 hari."
-                    location.isBlank() -> error = "Lokasi lahan wajib diisi."
-                    else -> onSave(name, variety, area, selectedStage, hst, est, location, notes)
-                }
-            }) { Text("Simpan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
-    )
-}
-
-@Composable
-private fun UpdatePlotStageDialog(
-    plot: CornPlot,
-    onDismiss: () -> Unit,
-    onConfirm: (GrowthStage, Long) -> Unit
-) {
-    var stage by remember { mutableStateOf(GrowthStage.fromRaw(plot.growthStage)) }
-    var hstText by remember { mutableStateOf(plot.daysAfterPlanting.toString()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Perbarui Fase ${plot.name}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = hstText,
-                    onValueChange = { hstText = it },
-                    label = { Text("Hari Setelah Tanam (HST)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Pilih Fase:", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(GrowthStage.entries) { item ->
-                        FilterChip(
-                            selected = stage == item,
-                            onClick = { stage = item },
-                            label = { Text(item.label) }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val hst = hstText.toLongOrNull()?.coerceIn(0L, 365L) ?: plot.daysAfterPlanting
-                onConfirm(stage, hst)
-            }) { Text("Simpan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
-    )
-}
-
-@Composable
-private fun AddHarvestDialog(
-    plots: List<CornPlot>,
-    collectors: List<CollectorPartner>,
-    onDismiss: () -> Unit,
-    onSave: (String, String, Double, Double, QualityGrade, Long, String, HarvestStatus, String, Boolean) -> Unit
-) {
-    var plotName by remember { mutableStateOf(plots.firstOrNull()?.name.orEmpty()) }
-    var variety by remember { mutableStateOf(plots.firstOrNull()?.variety ?: "NK 212") }
-    var weightText by remember { mutableStateOf("") }
-    var moistureText by remember { mutableStateOf("15.0") }
-    var priceText by remember { mutableStateOf(collectors.firstOrNull()?.offeredPricePerKg?.toString() ?: "5600") }
-    var buyerName by remember { mutableStateOf(collectors.firstOrNull()?.name.orEmpty()) }
-    var notes by remember { mutableStateOf("") }
-    var grade by remember { mutableStateOf(QualityGrade.GRADE_A) }
-    var status by remember { mutableStateOf(HarvestStatus.TERCATAT) }
-    var autoRecordIncome by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    val previewRevenue = ((weightText.replace(",", ".").toDoubleOrNull() ?: 0.0) *
-        (priceText.toLongOrNull() ?: 0L)).toLong()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Catat Hasil Panen Jagung") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (plots.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(plots) { p ->
-                            FilterChip(
-                                selected = plotName == p.name,
-                                onClick = {
-                                    plotName = p.name
-                                    variety = p.variety
-                                },
-                                label = { Text(p.name) }
-                            )
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = plotName,
-                    onValueChange = { plotName = it },
-                    label = { Text("Nama Lahan / Blok") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = variety,
-                    onValueChange = { variety = it },
-                    label = { Text("Varietas") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = weightText,
-                        onValueChange = { weightText = it },
-                        label = { Text("Bobot (kg)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = moistureText,
-                        onValueChange = { moistureText = it },
-                        label = { Text("Kadar Air (%)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Text("Mutu Pipilan:", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(QualityGrade.entries) { g ->
-                        FilterChip(
-                            selected = grade == g,
-                            onClick = { grade = g },
-                            label = { Text("${g.name.replace("_", " ")} (${g.moistureHint})") }
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = priceText,
-                        onValueChange = { priceText = it },
-                        label = { Text("Harga (Rp/kg)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = buyerName,
-                        onValueChange = { buyerName = it },
-                        label = { Text("Pengepul") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Text("Estimasi Nilai: ${formatRupiah(previewRevenue)}", style = MonoKpiMedium, color = MaterialTheme.colorScheme.primary)
-                Text("Status Pasca-Panen:", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(HarvestStatus.entries) { st ->
-                        FilterChip(
-                            selected = status == st,
-                            onClick = { status = st },
-                            label = { Text(st.label) }
-                        )
-                    }
-                }
-                if (status == HarvestStatus.TERJUAL) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = autoRecordIncome, onCheckedChange = { autoRecordIncome = it })
-                        Text("Otomatis catat ke Pemasukan Bulanan", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Catatan (opsional)") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val weight = weightText.replace(",", ".").toDoubleOrNull()
-                val moisture = moistureText.replace(",", ".").toDoubleOrNull()
-                val price = priceText.toLongOrNull() ?: 0L
-                when {
-                    plotName.isBlank() -> error = "Nama lahan wajib diisi."
-                    variety.isBlank() -> error = "Varietas wajib diisi."
-                    weight == null || weight <= 0.0 -> error = "Bobot panen harus > 0 kg."
-                    moisture == null || moisture !in 5.0..45.0 -> error = "Kadar air harus antara 5% - 45%."
-                    else -> onSave(plotName, variety, weight, moisture, grade, price, buyerName, status, notes, autoRecordIncome)
-                }
-            }) { Text("Simpan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
-    )
-}
-
-@Composable
-private fun UpdateHarvestStatusDialog(
-    harvest: HarvestRecord,
-    collectors: List<CollectorPartner>,
-    onDismiss: () -> Unit,
-    onConfirm: (HarvestStatus, String, Long, Boolean) -> Unit
-) {
-    var status by remember { mutableStateOf(HarvestStatus.fromRaw(harvest.status)) }
-    var buyer by remember { mutableStateOf(harvest.buyerName) }
-    var priceText by remember { mutableStateOf(harvest.pricePerKg.toString()) }
-    var recordIncome by remember { mutableStateOf(true) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Update Status Panen") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("${harvest.plotName} • ${formatWeight(harvest.weightKg)}", style = MaterialTheme.typography.bodyMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(HarvestStatus.entries) { st ->
-                        FilterChip(
-                            selected = status == st,
-                            onClick = { status = st },
-                            label = { Text(st.label) }
-                        )
-                    }
-                }
-                if (collectors.isNotEmpty()) {
-                    Text("Pilih Pengepul Cepat:", style = MaterialTheme.typography.labelSmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(collectors) { c ->
-                            FilterChip(
-                                selected = buyer == c.name,
-                                onClick = {
-                                    buyer = c.name
-                                    priceText = c.offeredPricePerKg.toString()
-                                },
-                                label = { Text("${c.name} (${formatRupiah(c.offeredPricePerKg)})") }
-                            )
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = buyer,
-                    onValueChange = { buyer = it },
-                    label = { Text("Nama Pengepul / Pembeli") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = priceText,
-                    onValueChange = { priceText = it },
-                    label = { Text("Harga Deal (Rp/kg)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (status == HarvestStatus.TERJUAL) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = recordIncome, onCheckedChange = { recordIncome = it })
-                        Text("Otomatis catat pemasukan ke Keuangan Bulanan", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val price = priceText.toLongOrNull() ?: harvest.pricePerKg
-                onConfirm(status, buyer, price, recordIncome)
-            }) { Text("Perbarui") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
-    )
 }

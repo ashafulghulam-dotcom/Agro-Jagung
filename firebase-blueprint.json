@@ -16,6 +16,7 @@
         "estimatedYieldKg": { "type": "number", "description": "Estimated yield in kilograms" },
         "locationName": { "type": "string", "description": "Village or region name" },
         "notes": { "type": "string", "description": "Agronomy notes" },
+        "completedTasks": { "type": "array", "items": { "type": "string" }, "description": "Optional completed planting calendar milestone keys" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
       },
@@ -87,6 +88,7 @@
         "amount": { "type": "integer", "description": "Amount in IDR" },
         "monthKey": { "type": "string", "description": "YYYY-MM monthly report partition key" },
         "transactionDateMillis": { "type": "integer", "description": "Transaction date epoch millis" },
+        "plotName": { "type": "string", "description": "Optional linked corn plot name for per-plot HPP & ROI analysis" },
         "notes": { "type": "string", "description": "Additional financial notes" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }

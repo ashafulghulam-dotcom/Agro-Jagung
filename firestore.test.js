@@ -364,3 +364,65 @@ test("Finance, Inventory, and Smart Alerts: schema bounds and partial mutations"
     })
   );
 });
+
+// --- 6. PLANTING CALENDAR CHECKLIST & PER-PLOT PROFITABILITY LINKING ---
+
+test("Plots completedTasks checklist & Transactions optional plotName edit parity", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(8000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("plots").doc("plot_cal").set({
+      name: "Blok Timur B2",
+      variety: "P32",
+      areaHectares: 1.5,
+      growthStage: "TANAM",
+      daysAfterPlanting: 10,
+      estimatedYieldKg: 11250,
+      locationName: "Lamongan",
+      notes: "",
+      completedTasks: [],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Update completedTasks checklist only
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("plots").doc("plot_cal").update({
+      completedTasks: ["pra_tanam", "pupuk_dasar"],
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Full transaction with optional plotName and full edit
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_plot").set({
+      title: "Pupuk NPK Blok Timur",
+      type: "PENGELUARAN",
+      category: "PUPUK",
+      amount: 550000,
+      monthKey: "2026-12",
+      transactionDateMillis: Date.now() - 86400000,
+      plotName: "Blok Timur B2",
+      notes: "Tahap 1",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_plot").update({
+      title: "Pupuk NPK Blok Timur (Revisi)",
+      type: "PENGELUARAN",
+      category: "PUPUK",
+      amount: 600000,
+      monthKey: "2026-12",
+      transactionDateMillis: Date.now() - 86400000,
+      plotName: "Blok Timur B2",
+      notes: "Revisi nota kios",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
