@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">AgroJagung</string>
+    <string name="tagline">Manajemen Jagung Hulu ke Hilir</string>
+    <string name="nav_home">Beranda</string>
+    <string name="nav_harvest">Panen</string>
+    <string name="nav_market">Pasar</string>
+    <string name="nav_finance">Keuangan</string>
+    <string name="nav_weather">Cuaca</string>
+    <string name="status_online">Online</string>
+    <string name="status_offline">Offline</string>
+    <string name="status_syncing">Sinkronisasi</string>
+    <string name="sign_in_google">Masuk dengan Google</string>
+    <string name="sign_out">Keluar</string>
+    <string name="cd_hero_banner">Foto ladang jagung AgroJagung saat matahari terbit</string>
+    <string name="cd_crop_care_banner">Foto daun jagung segar dan tongkol jagung emas</string>
+    <string name="cd_notifications">Pusat Notifikasi Pintar</string>
+    <string name="cd_account_menu">Menu Akun Petani</string>
+    <string name="cd_add_action">Tambah data baru</string>
+    <string name="cd_back">Kembali</string>
+    <string name="cd_refresh_weather">Perbarui data cuaca</string>
+    <string name="cd_call_collector">Hubungi pengepul</string>
+    <string name="copyright_notice">Copyright © Muhammad Ashaful Ghulam</string>
+</resources>

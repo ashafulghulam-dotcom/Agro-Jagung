@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "CornPlot": {
+      "title": "CornPlot",
+      "description": "Upstream corn farm plot and planting lifecycle tracking",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Plot or block name (1-80 chars)" },
+        "variety": { "type": "string", "description": "Corn hybrid variety name (1-60 chars)" },
+        "areaHectares": { "type": "number", "description": "Planted area in hectares" },
+        "growthStage": {
+          "type": "string",
+          "enum": ["PERSIAPAN", "TANAM", "VEGETATIF", "BERBUNGA", "PENGISIAN_BIJI", "SIAP_PANEN", "PANEN"]
+        },
+        "daysAfterPlanting": { "type": "integer", "description": "Days after planting (HST)" },
+        "estimatedYieldKg": { "type": "number", "description": "Estimated yield in kilograms" },
+        "locationName": { "type": "string", "description": "Village or region name" },
+        "notes": { "type": "string", "description": "Agronomy notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["name", "variety", "areaHectares", "growthStage", "daysAfterPlanting", "estimatedYieldKg", "locationName", "notes", "createdAt", "updatedAt"]
+    },
+    "HarvestRecord": {
+      "title": "HarvestRecord",
+      "description": "Corn harvest log including yield weight, moisture percentage, grade, and buyer sale",
+      "type": "object",
+      "properties": {
+        "plotName": { "type": "string", "description": "Source plot name" },
+        "variety": { "type": "string", "description": "Harvested corn variety" },
+        "weightKg": { "type": "number", "description": "Total harvested weight in kg" },
+        "moisturePercent": { "type": "number", "description": "Kernel moisture percentage (5-45%)" },
+        "qualityGrade": { "type": "string", "enum": ["GRADE_A", "GRADE_B", "GRADE_C"] },
+        "pricePerKg": { "type": "integer", "description": "Selling price per kg in IDR" },
+        "totalRevenue": { "type": "integer", "description": "Calculated gross revenue in IDR" },
+        "buyerName": { "type": "string", "description": "Collector or buyer name" },
+        "status": { "type": "string", "enum": ["TERCATAT", "DIJEMUR", "SIAP_JUAL", "TERJUAL"] },
+        "harvestDateMillis": { "type": "integer", "description": "Harvest date epoch millis" },
+        "notes": { "type": "string", "description": "Post-harvest handling notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["plotName", "variety", "weightKg", "moisturePercent", "qualityGrade", "pricePerKg", "totalRevenue", "buyerName", "status", "harvestDateMillis", "notes", "createdAt", "updatedAt"]
+    },
+    "CollectorPartner": {
+      "title": "CollectorPartner",
+      "description": "Periodic market collector or cooperative buyer partner",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Collector or cooperative name" },
+        "marketLocation": { "type": "string", "description": "Market or warehouse location" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "offeredPricePerKg": { "type": "integer", "description": "Current offered price per kg in IDR" },
+        "pickupSchedule": { "type": "string", "description": "Periodic pickup/delivery schedule" },
+        "minQuotaKg": { "type": "integer", "description": "Minimum purchase quota in kg" },
+        "lastSyncMillis": { "type": "integer", "description": "Last periodic price/schedule check epoch millis" },
+        "status": { "type": "string", "enum": ["AKTIF", "TERJADWAL", "SELESAI"] },
+        "notes": { "type": "string", "description": "Delivery or moisture terms" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["name", "marketLocation", "phone", "offeredPricePerKg", "pickupSchedule", "minQuotaKg", "lastSyncMillis", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "MarketPricePoint": {
+      "title": "MarketPricePoint",
+      "description": "Historical commodity price entry for dry and wet corn kernels",
+      "type": "object",
+      "properties": {
+        "dateLabel": { "type": "string", "description": "Short display label e.g. 09 Des" },
+        "recordedAtMillis": { "type": "integer", "description": "Observation date epoch millis" },
+        "dryKernelPrice": { "type": "integer", "description": "Dry kernel (KA 15%) price per kg in IDR" },
+        "wetKernelPrice": { "type": "integer", "description": "Wet kernel (KA 25%) price per kg in IDR" },
+        "marketSource": { "type": "string", "description": "Market or collector source" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["dateLabel", "recordedAtMillis", "dryKernelPrice", "wetKernelPrice", "marketSource", "createdAt", "updatedAt"]
+    },
+    "FinanceTransaction": {
+      "title": "FinanceTransaction",
+      "description": "Monthly farm income and expense record",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Transaction description" },
+        "type": { "type": "string", "enum": ["PEMASUKAN", "PENGELUARAN"] },
+        "category": { "type": "string", "enum": ["PENJUALAN_PANEN", "PUPUK", "BENIH", "PESTISIDA", "TENAGA_KERJA", "TRANSPORTASI", "LAINNYA"] },
+        "amount": { "type": "integer", "description": "Amount in IDR" },
+        "monthKey": { "type": "string", "description": "YYYY-MM monthly report partition key" },
+        "transactionDateMillis": { "type": "integer", "description": "Transaction date epoch millis" },
+        "notes": { "type": "string", "description": "Additional financial notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "type", "category", "amount", "monthKey", "transactionDateMillis", "notes", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Fertilizer, seed, pesticide, and farm input stock inventory",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Supply item name" },
+        "category": { "type": "string", "enum": ["PUPUK", "BENIH", "PESTISIDA", "ALAT"] },
+        "quantity": { "type": "number", "description": "Current stock quantity" },
+        "unit": { "type": "string", "description": "Unit of measure (kg, karung, liter)" },
+        "minStockThreshold": { "type": "number", "description": "Low stock smart alert threshold" },
+        "unitPrice": { "type": "integer", "description": "Unit purchase price in IDR" },
+        "notes": { "type": "string", "description": "Dosage or supplier notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["name", "category", "quantity", "unit", "minStockThreshold", "unitPrice", "notes", "createdAt", "updatedAt"]
+    },
+    "SmartAlertRecord": {
+      "title": "SmartAlertRecord",
+      "description": "User farm smart notification and reminder log",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Alert headline" },
+        "message": { "type": "string", "description": "Actionable agronomic or market alert body" },
+        "category": { "type": "string", "enum": ["CUACA", "HARGA", "PENGEPUL", "PUPUK", "PANEN"] },
+        "priority": { "type": "string", "enum": ["TINGGI", "SEDANG", "RENDAH"] },
+        "acknowledged": { "type": "boolean", "description": "Whether the farmer acknowledged this alert" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "message", "category", "priority", "acknowledged", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/plots/{plotId}": {
+      "schema": { "$ref": "#/entities/CornPlot" },
+      "description": "Per-user upstream corn farm plots and growth stage logs"
+    },
+    "/users/{userId}/harvests/{harvestId}": {
+      "schema": { "$ref": "#/entities/HarvestRecord" },
+      "description": "Per-user corn harvest yield, moisture, and sale records"
+    },
+    "/users/{userId}/collectors/{collectorId}": {
+      "schema": { "$ref": "#/entities/CollectorPartner" },
+      "description": "Per-user periodic market collector partners and pickup schedules"
+    },
+    "/users/{userId}/market_prices/{priceId}": {
+      "schema": { "$ref": "#/entities/MarketPricePoint" },
+      "description": "Per-user commodity price trend history for dry and wet corn kernels"
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/FinanceTransaction" },
+      "description": "Per-user monthly financial income and expense ledger"
+    },
+    "/users/{userId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Per-user fertilizer and farm input inventory"
+    },
+    "/users/{userId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SmartAlertRecord" },
+      "description": "Per-user smart agricultural alerts and reminders"
+    }
+  }
+}
